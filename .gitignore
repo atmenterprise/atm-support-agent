@@ -23,3 +23,8 @@
 hs_err_pid*
 replay_pid*
 /.idea
+
+# Maven and local settings
+target/
+.env
+.DS_Store

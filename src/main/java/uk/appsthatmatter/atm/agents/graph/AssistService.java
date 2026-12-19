@@ -1,0 +1,140 @@
+package uk.appsthatmatter.atm.agents.graph;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import uk.appsthatmatter.atm.agents.bots.Outcome;
+import uk.appsthatmatter.atm.agents.bots.Product;
+import uk.appsthatmatter.atm.agents.contract.AssistAnswer;
+import uk.appsthatmatter.atm.agents.contract.AssistRequest;
+import uk.appsthatmatter.atm.agents.contract.AssistResponse;
+import uk.appsthatmatter.atm.agents.contract.DraftPatch;
+import uk.appsthatmatter.atm.agents.guardrails.AnswerCheck;
+import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents;
+import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents.Reason;
+import uk.appsthatmatter.atm.agents.guardrails.Refusals;
+import uk.appsthatmatter.atm.agents.guardrails.Turn;
+import uk.appsthatmatter.langbraid.core.agent.Graph;
+import uk.appsthatmatter.langbraid.core.agent.RunOptions;
+import uk.appsthatmatter.langbraid.core.run.AgentException;
+import uk.appsthatmatter.langbraid.core.run.RunId;
+import uk.appsthatmatter.langbraid.core.run.RunResult;
+import uk.appsthatmatter.langbraid.core.run.Usage;
+
+/** Answers one ATM Assist turn by running the graph in-process. */
+public final class AssistService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AssistService.class);
+
+    private final AssistGraph graphs;
+    private final AnswerCheck answerCheck;
+    private final Refusals refusals;
+    private final GuardrailEvents events;
+    private final Set<String> enabled;
+
+    public AssistService(AssistGraph graphs, AnswerCheck answerCheck, Refusals refusals,
+            GuardrailEvents events, Set<String> enabled) {
+        this.graphs = graphs;
+        this.answerCheck = answerCheck;
+        this.refusals = refusals;
+        this.events = events;
+        this.enabled = Set.copyOf(enabled);
+    }
+
+    /**
+     * What a turn produced: the answer for the portal, and what the evaluation sets look at.
+     *
+     * @param state the graph's final state, or null if the turn hit a limit
+     */
+    public record TurnResult(
+            AssistResponse response,
+            Outcome outcome,
+            String product,
+            AssistTurn state,
+            Set<String> sectionsRead,
+            Set<String> skillsLoaded,
+            Usage usage) {}
+
+    public TurnResult answer(AssistRequest request) {
+        Router.Decision decision = Router.decide(request, enabled, refusals.text(Refusals.STILL_STUCK));
+        Map<String, Turn> turns = new LinkedHashMap<>();
+        enabled.forEach(id -> turns.put(id, new Turn(Product.get(id), events)));
+        Graph<AssistTurn> graph = graphs.build(turns, decision.escalation());
+        RunId runId = runId(request);
+        Turn turn = turns.get(decision.product());
+
+        RunResult<AssistTurn> result;
+        try {
+            result = graph.run(AssistTurn.start(request), RunOptions.defaults().withRunId(runId));
+        } catch (AgentException e) {
+            if (!reachedLimit(e)) {
+                LOG.warn("turn run={} product={} failed: {}", runId, decision.product(), e.getMessage());
+                throw e;
+            }
+            return limitReached(request, decision, runId, turn, Usage.NONE);
+        }
+        return switch (result) {
+            case RunResult.Completed<AssistTurn> done -> {
+                AssistTurn state = done.output();
+                Outcome outcome = state.outcome().orElseThrow();
+                switch (outcome) {
+                    case OUT_OF_SCOPE -> events.record(state.product(), Reason.OUT_OF_SCOPE, "");
+                    case NOT_COVERED, FAILED_CHECK ->
+                            events.record(state.product(), Reason.NOT_COVERED, outcome.name());
+                    default -> { }
+                }
+                LOG.info("turn run={} product={} escalation={} outcome={} tokens={}", runId,
+                        state.product(), state.escalation(), outcome, done.usage().totalTokens());
+                yield new TurnResult(AssistResponse.of(state.result().orElseThrow(), runId.value()),
+                        outcome, state.product(), state,
+                        turn == null ? Set.of() : turn.ledger().sections(),
+                        turn == null ? Set.of() : turn.ledger().skills(),
+                        done.usage());
+            }
+            case RunResult.LimitReached<AssistTurn> stopped ->
+                    limitReached(request, decision, runId, turn, stopped.usage());
+            case RunResult.AwaitingDecision<AssistTurn> waiting ->
+                    throw new IllegalStateException("The graph has no approvals, but run "
+                            + runId + " is waiting for one");
+            case RunResult.Cancelled<AssistTurn> cancelled ->
+                    throw new IllegalStateException("Run " + runId + " was cancelled");
+        };
+    }
+
+    private TurnResult limitReached(AssistRequest request, Router.Decision decision, RunId runId,
+            Turn turn, Usage usage) {
+        String product = decision.product();
+        events.record(product, Reason.TURN_LIMIT, "");
+        LOG.info("turn run={} product={} outcome=TURN_LIMIT", runId, product);
+        AssistAnswer answer = answerCheck.fixed(Refusals.TURN_LIMIT,
+                Product.find(product).orElse(null), request, DraftPatch.EMPTY);
+        return new TurnResult(AssistResponse.of(answer, runId.value()), Outcome.TURN_LIMIT,
+                product, null,
+                turn == null ? Set.of() : turn.ledger().sections(),
+                turn == null ? Set.of() : turn.ledger().skills(),
+                usage);
+    }
+
+    /** {@code assist/<session id>/<turn>}, so staff can find a turn's run from its ticket. */
+    static RunId runId(AssistRequest request) {
+        String session = request.session().id().replaceAll("[^A-Za-z0-9-]", "");
+        if (session.length() > 64) {
+            session = session.substring(0, 64);
+        }
+        return new RunId("assist/" + (session.isEmpty() ? "anonymous" : session) + "/"
+                + request.turnNumber());
+    }
+
+    /** An agent node that hits its model-call, cost or time limit fails the graph's step. */
+    private static boolean reachedLimit(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+            if (message != null && message.contains("reached its limit")) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

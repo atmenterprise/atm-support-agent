@@ -1,0 +1,96 @@
+package uk.appsthatmatter.atm.agents;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.javalin.Javalin;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import uk.appsthatmatter.atm.agents.contract.AssistResponse;
+import uk.appsthatmatter.atm.agents.contract.ContractJson;
+import uk.appsthatmatter.langbraid.test.ScriptedModel;
+import uk.appsthatmatter.langbraid.test.ScriptedReply;
+
+class HttpApiTest {
+
+    static final String TOKEN = "test-token-0123456789";
+
+    private Javalin app;
+
+    @AfterEach
+    void stop() {
+        if (app != null) {
+            app.stop();
+        }
+    }
+
+    @Test
+    void answersAV1RequestWithTheRightToken() throws Exception {
+        start(ScriptedModel.of(
+                TestSupport.call("c1", "search_docs", "{\"query\":\"does not support them\"}"),
+                TestSupport.answer("ANSWER", "Choose a model that supports tools.",
+                        List.of("langbraid/troubleshooting#agent-fails-to-build-does-not-support-them"))));
+
+        HttpResponse<String> response = post("Bearer " + TOKEN, TestSupport.read("fixtures/request-langbraid.json"));
+
+        assertEquals(200, response.statusCode(), response.body());
+        AssistResponse answer = ContractJson.read(response.body(), AssistResponse.class);
+        assertEquals("Choose a model that supports tools.", answer.reply());
+        assertTrue(answer.runId().startsWith("assist/"));
+        assertTrue(!response.body().contains("\"sources\"") && !response.body().contains("\"kind\""),
+                "internal fields never reach the portal: " + response.body());
+    }
+
+    @Test
+    void refusesAMissingOrWrongToken() throws Exception {
+        start(ScriptedModel.of());
+        String body = TestSupport.read("fixtures/request-langbraid.json");
+        assertEquals(401, post(null, body).statusCode());
+        assertEquals(401, post("Bearer wrong", body).statusCode());
+        assertEquals(401, post(TOKEN, body).statusCode());
+    }
+
+    @Test
+    void refusesABadRequest() throws Exception {
+        start(ScriptedModel.of());
+        assertEquals(400, post("Bearer " + TOKEN, "{nope").statusCode());
+        assertEquals(400, post("Bearer " + TOKEN, "{\"version\":2,\"messages\":[]}").statusCode());
+    }
+
+    @Test
+    void aFailedTurnAnswers502SoThePortalFallsBack() throws Exception {
+        start(ScriptedModel.of(ScriptedReply.failure(false, "bad credentials")));
+        HttpResponse<String> response = post("Bearer " + TOKEN, TestSupport.read("fixtures/request-langbraid.json"));
+        assertEquals(502, response.statusCode());
+        assertEquals("{\"error\":\"agent_failed\"}", response.body());
+    }
+
+    @Test
+    void reportsHealth() throws Exception {
+        start(ScriptedModel.of());
+        HttpResponse<String> response = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + "/health")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+    }
+
+    private void start(ScriptedModel model) {
+        app = HttpApi.create(TestSupport.assembly(model).service(), TOKEN).start(0);
+    }
+
+    private HttpResponse<String> post(String authorization, String body) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(
+                        URI.create("http://localhost:" + app.port() + "/v1/assist"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+}

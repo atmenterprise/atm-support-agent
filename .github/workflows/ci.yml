@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      # LangBraid 0.1.1 is tagged but not yet on Maven Central. Until it is, build the tag.
+      # Remove these two steps once https://repo1.maven.org/maven2/uk/appsthatmatter/langbraid/langbraid-core/0.1.1/ exists.
+      - uses: actions/checkout@v4
+        with:
+          repository: atmenterprise/langbraid
+          ref: '0.1.1'
+          path: langbraid
+      - name: Install LangBraid 0.1.1 locally
+        working-directory: langbraid
+        run: mvn -B -ntp -q install -DskipTests -pl langbraid-bom,langbraid-core,langbraid-test,langbraid-gemini -am
+      # Unit, guardrail, graph and knowledge-file tests. Live Gemini tests are excluded.
+      - run: mvn -B -ntp verify
