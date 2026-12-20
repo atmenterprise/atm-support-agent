@@ -8,6 +8,9 @@ import java.util.Optional;
 import uk.appsthatmatter.atm.agents.bots.BotFactory;
 import uk.appsthatmatter.atm.agents.bots.Outcome;
 import uk.appsthatmatter.atm.agents.bots.Product;
+import uk.appsthatmatter.atm.agents.bots.Triage;
+import uk.appsthatmatter.atm.agents.bots.TriageAnswer;
+import uk.appsthatmatter.atm.agents.contract.AssistRequest;
 import uk.appsthatmatter.atm.agents.contract.AssistAnswer;
 import uk.appsthatmatter.atm.agents.contract.DraftPatch;
 import uk.appsthatmatter.atm.agents.contract.QuickReply;
@@ -28,9 +31,12 @@ import uk.appsthatmatter.langbraid.core.tool.ToolEffect;
  *
  * <pre>
  * route ─► ask_product | not_ready | &lt;product bot&gt; ─► check ─► END
- *                                        ▲                │
- *                                        └── at most 2 ───┘
+ *   │                                    ▲                │
+ *   │                                    └── at most 2 ───┘
+ *   └─► triage ─► &lt;product bot&gt; | ask_product | not_ready | out_of_scope
  * </pre>
+ *
+ * Triage runs only when the router can't tell the product and a triage model is configured.
  *
  * Built for each turn, because each bot's tools are bound to the turn's ledger. Every turn's
  * runs go to the same store.
@@ -38,6 +44,8 @@ import uk.appsthatmatter.langbraid.core.tool.ToolEffect;
 public final class AssistGraph {
 
     public static final String NAME = "atm-assist";
+    public static final String TRIAGE = "triage";
+    public static final String OUT_OF_SCOPE = "out_of_scope";
     static final int MAX_REPAIRS = 2;
 
     private final BotFactory bots;
@@ -47,14 +55,16 @@ public final class AssistGraph {
     private final List<String> enabled;
     private final RunStore store;
     private final Optional<RunObserver> observer;
+    private final Optional<Triage> triage;
 
     /**
      * @param store where every graph and bot run is journalled: PostgreSQL in production
      * @param observer reports runs to telemetry, if it's on
+     * @param triage chooses a product when the router can't; without it the customer is asked
      */
     public AssistGraph(BotFactory bots, AnswerCheck answerCheck, Refusals refusals,
             GuardrailEvents events, List<String> enabled, RunStore store,
-            Optional<RunObserver> observer) {
+            Optional<RunObserver> observer, Optional<Triage> triage) {
         this.bots = bots;
         this.answerCheck = answerCheck;
         this.refusals = refusals;
@@ -62,6 +72,7 @@ public final class AssistGraph {
         this.enabled = List.copyOf(enabled);
         this.store = store;
         this.observer = observer;
+        this.triage = triage;
     }
 
     /**
@@ -72,6 +83,7 @@ public final class AssistGraph {
         List<String> targets = new ArrayList<>(enabled);
         targets.add(Router.ASK_PRODUCT);
         targets.add(Router.NOT_READY);
+        triage.ifPresent(ignored -> targets.add(TRIAGE));
 
         GraphBuilder<AssistTurn> graph = Graph.builder(NAME, AssistTurn.class)
                 .store(store)
@@ -83,6 +95,15 @@ public final class AssistGraph {
                 .route("route", this::next, targets.toArray(String[]::new))
                 .edge(Router.ASK_PRODUCT, Graph.END)
                 .edge(Router.NOT_READY, Graph.END);
+        triage.ifPresent(node -> {
+            List<String> afterTriage = new ArrayList<>(enabled);
+            afterTriage.addAll(List.of(Router.ASK_PRODUCT, Router.NOT_READY, OUT_OF_SCOPE));
+            graph.agent(TRIAGE, node.agent(), state -> Triage.render(state.request()),
+                            AssistTurn::triaged)
+                    .route(TRIAGE, this::afterTriage, afterTriage.toArray(String[]::new))
+                    .step(OUT_OF_SCOPE, ToolEffect.READ_ONLY, this::outOfScope)
+                    .edge(OUT_OF_SCOPE, Graph.END);
+        });
         for (String id : enabled) {
             graph.agent(id, bots.bot(Product.get(id), escalation, turns.get(id)),
                     TurnPrompt::render, AssistTurn::answered);
@@ -110,9 +131,38 @@ public final class AssistGraph {
 
     private String next(AssistTurn state) {
         if (state.product().isEmpty()) {
-            return Router.ASK_PRODUCT;
+            return triage.isPresent() ? TRIAGE : Router.ASK_PRODUCT;
         }
         return enabled.contains(state.product()) ? state.product() : Router.NOT_READY;
+    }
+
+    private String afterTriage(AssistTurn state) {
+        TriageAnswer decision = state.triage().orElseThrow();
+        return switch (decision.kind()) {
+            case OUT_OF_SCOPE -> OUT_OF_SCOPE;
+            case UNCLEAR -> Router.ASK_PRODUCT;
+            case PRODUCT -> enabled.contains(state.product()) ? state.product() : Router.NOT_READY;
+        };
+    }
+
+    private AssistTurn outOfScope(AssistTurn state) {
+        return state.finished(answerCheck.fixed(Refusals.OUT_OF_SCOPE, null, state.request(),
+                DraftPatch.EMPTY), Outcome.OUT_OF_SCOPE);
+    }
+
+    /**
+     * Sets the draft's product to the one the turn was routed to, when the customer hasn't chosen
+     * one, so a ticket made from the conversation lands with the right team.
+     */
+    private static AssistAnswer withProduct(AssistAnswer answer, AssistTurn state) {
+        AssistRequest request = state.request();
+        if (!request.draft().product().isBlank() || request.lockedFields().contains("product")
+                || answer.draft().product().isPresent()
+                || request.products().stream().noneMatch(info -> info.id().equals(state.product()))) {
+            return answer;
+        }
+        return new AssistAnswer(answer.reply(), answer.draft().withProduct(Optional.of(state.product())),
+                answer.suggestions(), answer.quickReplies());
     }
 
     private AssistTurn askProduct(AssistTurn state) {
@@ -138,15 +188,15 @@ public final class AssistGraph {
                 state.answer().orElseThrow(), state.request(), product, turn.ledger());
         return switch (verdict) {
             case AnswerCheck.Verdict.Accepted accepted ->
-                    state.finished(accepted.answer(), accepted.outcome());
+                    state.finished(withProduct(accepted.answer(), state), accepted.outcome());
             case AnswerCheck.Verdict.Rejected rejected -> {
                 events.record(product.id(), Reason.FAILED_CHECK,
                         rejected.problems().size() + " problem(s)");
                 if (state.repairs() < MAX_REPAIRS) {
                     yield state.rejected(rejected.problems());
                 }
-                yield state.finished(answerCheck.fixed(Refusals.NOT_COVERED, product,
-                        state.request(), DraftPatch.EMPTY), Outcome.FAILED_CHECK);
+                yield state.finished(withProduct(answerCheck.fixed(Refusals.NOT_COVERED, product,
+                        state.request(), DraftPatch.EMPTY), state), Outcome.FAILED_CHECK);
             }
         };
     }

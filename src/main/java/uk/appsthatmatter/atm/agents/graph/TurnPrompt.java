@@ -17,7 +17,7 @@ public final class TurnPrompt {
 
     static final int MAX_MESSAGES = 30;
     private static final Pattern DELIMITER = Pattern.compile(
-            "(?i)<(/?)(turn_context|conversation|customer_message|assistant_message"
+            "(?i)<(/?)(turn_context|products|documentation|conversation|customer_message|assistant_message"
                     + "|previous_answer_rejected|customer_attachment)");
 
     private TurnPrompt() {}
@@ -85,7 +85,8 @@ public final class TurnPrompt {
         return out.toString();
     }
 
-    static String defuse(String text) {
+    /** Breaks any text that would open or close one of the prompt's blocks. */
+    public static String defuse(String text) {
         return DELIMITER.matcher(text).replaceAll("<$1 $2");
     }
 }

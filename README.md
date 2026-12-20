@@ -6,16 +6,58 @@ The design is `docs/plan-agent-bot.md` in `atm-support`, and the build order is 
 
 ## How a turn works
 
-```text
-POST /v1/assist ─► graph "atm-assist"
-  route ─► ask_product | not_ready | langbraid ─► check ─► END
-                                       ▲            │
-                                       └─ ≤ 2 ──────┘  (answer sent back with the problems)
+`POST /v1/assist` runs the graph `atm-assist`. This drawing is generated from the code by `GraphDrawingTest`, so it's always the graph that runs:
+
+<!-- graph:start (written by GraphDrawingTest) -->
+```mermaid
+flowchart TD
+    start((start))
+    finish((end))
+    n1["route"]
+    n2["ask_product"]
+    n3["not_ready"]
+    n4["check"]
+    n5(["triage<br>agent triage"])
+    n6["out_of_scope"]
+    n7(["koonj<br>agent koonj-support"])
+    n8(["langbraid<br>agent langbraid-support"])
+    n9(["openmarkdown<br>agent openmarkdown-support"])
+    n10(["storage-connectors<br>agent storage-connectors-support"])
+    start --> n1
+    n1 -.-> n7
+    n1 -.-> n8
+    n1 -.-> n9
+    n1 -.-> n10
+    n1 -.-> n2
+    n1 -.-> n3
+    n1 -.-> n5
+    n2 --> finish
+    n3 --> finish
+    n4 -.-> n7
+    n4 -.-> n8
+    n4 -.-> n9
+    n4 -.-> n10
+    n4 -.-> finish
+    n5 -.-> n7
+    n5 -.-> n8
+    n5 -.-> n9
+    n5 -.-> n10
+    n5 -.-> n2
+    n5 -.-> n3
+    n5 -.-> n6
+    n6 --> finish
+    n7 --> n4
+    n8 --> n4
+    n9 --> n4
+    n10 --> n4
 ```
+<!-- graph:end -->
 
 - **route** picks the bot in code: the draft's product, or the one product named in the latest message. It counts "Still stuck" replies for the escalation level. No model call.
-- **The product bot** (a LangBraid agent on Gemini) searches only its own product's knowledge and `_shared`, may load skills, and returns a typed answer with the sections it relied on.
-- **check** applies the output guardrails: every source was read this turn, every link and version number comes from what was read or what the customer gave, nothing looks like a secret, and the portal's own rules. A failing answer goes back to the bot at most twice, then the customer gets the fixed "not covered" reply.
+- **triage** runs only when route can't tell the product. Gemini Flash with minimal thinking and no tools reads the product list and the latest messages and answers with a classification only: a product (its bot answers), unclear (the customer picks the product from buttons, `ask_product`) or out of scope (the fixed refusal, `out_of_scope`). Nothing it writes reaches the customer.
+- **The product bot** (a LangBraid agent on Gemini) searches only its own product's knowledge and `_shared`, and for Koonj and Storage connectors the other one's with `search_related_docs`. It may load skills, and returns a typed answer with the sections it relied on.
+- **check** applies the output guardrails: every source was read this turn, every link and version number comes from what was read or what the customer gave, nothing looks like a secret, and the portal's own rules. A failing answer goes back to the bot at most twice, then the customer gets the fixed "not covered" reply. When the customer hadn't chosen a product, the answer sets it in the draft.
+- **not_ready** answers for a product whose bot isn't turned on in `BOTS`.
 
 ## Guardrails
 
@@ -40,8 +82,9 @@ Each guardrail event is counted by product and reason (`guardrails/GuardrailEven
 | `knowledge/<product>/*.md` | Facts: one `#` title, `##`/`###` sections, front matter `title`, `versions`, `source`; optional `Source:` line under a heading | Known folder, front matter, no empty sections, unique section ids |
 | `skills/<product>/<name>/SKILL.md` | Procedures, with `name` and `description` front matter | Name matches folder, description present |
 | `prompts/_shared.md`, `prompts/<product>.md` | Instructions for every bot, then per product | Present for each enabled bot |
+| `prompts/triage.md` | Instructions for triage | Present |
 | `prompts/refusals.md` | Fixed customer-facing texts | Every key present |
-| `evals/*.jsonl` | Evaluation sets, run live | — |
+| `evals/*.jsonl` | Evaluation sets, run live: one per product, and `guardrails` (with the triage cases, `t-*`) | Every section id, skill, product and outcome they name exists |
 
 A section's id is `<product>/<file>#<heading>[/<subheading>]`, such as `langbraid/troubleshooting#run-ends-with-limitreached`. Renaming a heading changes its id.
 
@@ -129,3 +172,14 @@ This runs one live turn, then `evals/langbraid.jsonl` (a baseline: pass rate and
 ## Configuration
 
 See `.env.example`. Model ids are configuration, never code: check Google's models and deprecations pages before each release.
+
+| Product | Prompt | Skills | Related search | Evaluation set |
+| --- | --- | --- | --- | --- |
+| LangBraid | `prompts/langbraid.md` | `explain-a-run-record`, `provider-setup` | — | `evals/langbraid.jsonl` |
+| Koonj | `prompts/koonj.md` | `checksum-mismatch`, `copy-or-purge` | Storage connectors | `evals/koonj.jsonl` |
+| Storage connectors | `prompts/storage-connectors.md` | `credentials-and-permissions` | Koonj | `evals/storage-connectors.jsonl` |
+| OpenMarkdown | `prompts/openmarkdown.md` | `connect-an-agent` | — | `evals/openmarkdown.jsonl` |
+
+Every bot also gets the `_shared` skills: `collect-diagnostics`, `read-a-stack-trace`, `write-ticket-draft`.
+
+Each product's documentation, with `_shared`, is under the 30,000-token limit for `INLINE_DOCS` (Koonj, the largest, is about 17,000). Whether to inline is decided per product with `mvn -Plive test -Dtest='LiveEvalTest#searchOrInline' -Dcompare=<product>`, which writes `target/compare-<product>.md`.

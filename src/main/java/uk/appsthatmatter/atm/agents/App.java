@@ -49,11 +49,12 @@ public final class App {
 
         Assembly assembly = Assembly.create(settings.knowledgeDir(), settings.skillsDir(),
                 settings.promptsDir(), settings.bots(), new GeminiModels(settings),
-                new Assembly.Infrastructure(store, telemetry, retention));
+                new Assembly.Infrastructure(store, telemetry, retention), settings.inlineDocs());
         for (String folder : Product.folders()) {
             LOG.info("knowledge {}: {} sections", folder, assembly.knowledge().count(folder));
         }
-        LOG.info("skills: {}; bots: {}; telemetry: {}", assembly.skills().size(), settings.bots(),
+        LOG.info("skills: {}; bots: {}; documentation in the prompt: {}; triage: on; telemetry: {}",
+                assembly.skills().size(), settings.bots(), settings.inlineDocs(),
                 telemetry.observer().isPresent() ? "on" : "off");
         retention.ifPresent(RunRetention::sweepIfDue);
 
