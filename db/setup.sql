@@ -11,16 +11,21 @@
 
 \set ON_ERROR_STOP on
 
-create role agents_service login password :'agents_password';
-create schema agents authorization agents_service;
-alter role agents_service set search_path = agents;
+do $$ begin
+  if exists (select from pg_roles where rolname = 'agents_service') then
+    alter role agents_service login password '<agent password>';
+  else
+    create role agents_service login password '<agent password>';
+  end if;
+end $$;
 
--- The portal's tables live in public. Nothing there is granted to agents_service, and it must
--- stay that way: it may not create objects there either.
+grant agents_service to current_user with set true, inherit false;
+create schema if not exists agents authorization agents_service;
+revoke agents_service from current_user;
+
+alter role agents_service set search_path = agents;
 revoke create on schema public from agents_service;
 
--- Check: all three must be false. A role it belongs to, such as neon_superuser or
--- pg_read_all_data, would let it read every table.
 select has_schema_privilege('agents_service', 'public', 'create') as can_create_in_public,
        exists (select 1 from information_schema.role_table_grants
                where grantee = 'agents_service' and table_schema = 'public') as has_public_grants,
