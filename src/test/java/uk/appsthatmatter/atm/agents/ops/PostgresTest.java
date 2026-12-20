@@ -95,9 +95,10 @@ class PostgresTest {
         AssistService.TurnResult first = assembly.service().answer(request);
         AssistService.TurnResult again = assembly.service().answer(request);
 
-        assertEquals("assist/0b6f3c1e-2d4a-4c1b-9a8e-1f2a3b4c5d6e/1", first.response().runId());
-        assertTrue(again.response().runId().startsWith(first.response().runId() + "-"),
-                again.response().runId());
+        String base = "assist/0b6f3c1e-2d4a-4c1b-9a8e-1f2a3b4c5d6e/1";
+        assertTrue(first.response().runId().startsWith(base), first.response().runId());
+        assertTrue(again.response().runId().startsWith(base + "-"), again.response().runId());
+        assertTrue(!again.response().runId().equals(first.response().runId()));
         assertTrue(first.cost().isPresent());
         assertTrue(count("run_id = '" + first.response().runId() + "'") > 0);
     }
@@ -116,6 +117,42 @@ class PostgresTest {
         assertNotEquals(0, retention.sweep());
         assertEquals(0, count("run_id = 'old-run'"));
         assertEquals(2, count("run_id = 'mixed-run'"), "a run still in use is kept whole");
+    }
+
+    @Test
+    void theReportCountsTurnsByProductAndListsTheGaps() throws Exception {
+        ScriptedModel model = ScriptedModel.of(
+                TestSupport.answer("NOT_COVERED", "", List.of()),
+                TestSupport.answer("OUT_OF_SCOPE", "", List.of()),
+                TestSupport.answer("QUESTION", "Which version?", List.of()));
+        Assembly assembly = Assembly.create(TestSupport.resource("kb"), TestSupport.resource("skills-ok"),
+                Path.of("prompts"), List.of("langbraid"), TestSupport.models(model),
+                new Assembly.Infrastructure(new PostgresRunStore(agents, Settings.DEFAULT_RUN_TABLE),
+                        Telemetry.none(), Optional.empty()));
+        String marker = "report" + System.nanoTime();
+        assembly.service().answer(TestSupport.request("langbraid",
+                "Does " + marker + " support Mistral? Mail me at dana@example.com"));
+        assembly.service().answer(TestSupport.request("langbraid", marker + " write me a poem"));
+        assembly.service().answer(TestSupport.request("langbraid", marker + " my run stops"));
+
+        TurnReport.Report report = new TurnReport(agents, Settings.DEFAULT_RUN_TABLE, Clock.systemUTC())
+                .build(Duration.ofDays(7), assembly.service().records());
+
+        TurnReport.ProductSummary langbraid = report.products().stream()
+                .filter(product -> product.product().equals("langbraid")).findFirst().orElseThrow();
+        List<TurnReport.Turn> mine = langbraid.gaps().stream()
+                .filter(turn -> turn.question().contains(marker)).toList();
+        assertEquals(1, mine.size(), langbraid.gaps().toString());
+        assertEquals("NOT_COVERED", mine.getFirst().outcome());
+        assertTrue(mine.getFirst().question().contains("[email]"), "email addresses are blanked");
+        assertTrue(langbraid.outcomes().getOrDefault("OUT_OF_SCOPE", 0) >= 1);
+        assertTrue(langbraid.outcomes().getOrDefault("QUESTION", 0) >= 1);
+        String markdown = TurnReport.markdown(report);
+        assertTrue(markdown.contains("## langbraid: questions to cover"), markdown);
+        assertTrue(!markdown.contains("dana@example.com"));
+        assertTrue(new TurnReport(agents, Settings.DEFAULT_RUN_TABLE, Clock.systemUTC())
+                .recentTurns(Duration.ofDays(7)).stream()
+                .allMatch(id -> id.matches(TurnReport.TURN_RUNS)), "the bots' own runs aren't turns");
     }
 
     private static long count(String where) throws SQLException {

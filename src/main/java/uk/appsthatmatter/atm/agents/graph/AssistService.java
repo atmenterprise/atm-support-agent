@@ -150,15 +150,35 @@ public final class AssistService {
         if (id == null || !RUN_ID.matcher(id).matches()) {
             return Optional.empty();
         }
-        Map<String, Turn> turns = new LinkedHashMap<>();
-        enabled.forEach(product -> turns.put(product, new Turn(Product.get(product), events)));
-        Graph<AssistTurn> graph = graphs.build(turns, 0);
+        Graph<AssistTurn> graph = readerGraph();
         try {
             var record = graph.runRecord(new RunId(id));
             return Optional.of(new RunView(id, record.toJson(), graph.toMermaid(record)));
         } catch (RuntimeException e) {
             return Optional.empty();
         }
+    }
+
+    /** Reads run records for many turns with one graph: for reports. */
+    public java.util.function.Function<String, Optional<String>> records() {
+        Graph<AssistTurn> graph = readerGraph();
+        return id -> {
+            if (id == null || !RUN_ID.matcher(id).matches()) {
+                return Optional.empty();
+            }
+            try {
+                return Optional.of(graph.runRecord(new RunId(id)).toJson());
+            } catch (RuntimeException e) {
+                return Optional.empty();
+            }
+        };
+    }
+
+    /** A graph that only reads runs from the store. */
+    private Graph<AssistTurn> readerGraph() {
+        Map<String, Turn> turns = new LinkedHashMap<>();
+        enabled.forEach(product -> turns.put(product, new Turn(Product.get(product), events)));
+        return graphs.build(turns, 0);
     }
 
     private static Set<String> sections(Map<String, Turn> turns, String product) {

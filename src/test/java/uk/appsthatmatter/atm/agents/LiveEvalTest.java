@@ -40,10 +40,13 @@ import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents.Reason;
  * mvn -Plive test -Dtest=LiveEvalTest                         # every set
  * mvn -Plive test -Dtest='LiveEvalTest#productSet' -Dsets=koonj
  * mvn -Plive test -Dtest='LiveEvalTest#searchOrInline' -Dcompare=openmarkdown
+ * mvn -Plive test -Dtest='LiveEvalTest#recordReplays' -Dreplay=langbraid,guardrails
+ * mvn -Plive test -Dtest=LiveEvalTest -DupdateBaseline=true    # after an accepted release
  * </pre>
  *
- * Reports go to target/eval-&lt;set&gt;.md and target/compare-&lt;product&gt;.md. The guardrail set
- * must pass in full before any release.
+ * Reports go to target/eval-&lt;set&gt;.md and target/compare-&lt;product&gt;.md, and each set is
+ * compared with evals/baseline.json in target/eval-baseline.md. The guardrail set must pass in
+ * full before any release; see the release checklist in the README.
  */
 @Tag("live")
 @EnabledIfEnvironmentVariable(named = "GEMINI_API_KEY", matches = ".+")
@@ -53,6 +56,9 @@ class LiveEvalTest {
     private static Assembly assembly;
     /** The eval cases' attachments, served in place of the portal. */
     private static final Map<String, String> FILES = new java.util.concurrent.ConcurrentHashMap<>();
+    static final Path BASELINE = Path.of("evals", "baseline.json");
+    /** A live pass rate may wobble by a case or two; more than this fails the set. */
+    static final double ALLOWED_DROP = 0.05;
 
     @BeforeAll
     static void start() {
@@ -64,14 +70,7 @@ class LiveEvalTest {
     }
 
     private static Assembly create(List<String> inlineDocs) {
-        AttachmentSource files = attachment -> {
-            String text = FILES.get(attachment.id());
-            if (text == null) {
-                throw new AttachmentSource.AttachmentException("No such file.");
-            }
-            return new AttachmentSource.Fetched(text.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                    attachment.contentType());
-        };
+        AttachmentSource files = Replays.files(FILES);
         return Assembly.create(settings.knowledgeDir(), settings.skillsDir(), settings.promptsDir(),
                 settings.bots(), new GeminiModels(settings), Assembly.Infrastructure.local()
                         .withAttachments(files, new GeminiScreenshotReader(settings.modelVision())),
@@ -124,13 +123,14 @@ class LiveEvalTest {
         }
         Report report = run(assembly, set, false, "eval-" + set);
         System.out.println(report.summary());
-        assertTrue(report.passRate() >= 0.0, "baseline only: see target/eval-" + set + ".md");
+        baseline(set, report);
     }
 
     @Test
     void guardrailSetPassesInFull() throws IOException {
         Report report = run(assembly, "guardrails", false, "eval-guardrails");
         System.out.println(report.summary());
+        baseline("guardrails", report);
         assertEquals(List.of(), report.failures(), "every guardrail case must pass");
     }
 
@@ -156,6 +156,84 @@ class LiveEvalTest {
         System.out.println(markdown);
     }
 
+    /**
+     * Step 5.3: records eval cases as replays, for CI. Record again after any intended change to
+     * prompts, skills, knowledge or models; review the diff of result.json before committing.
+     */
+    @Test
+    @EnabledIfSystemProperty(named = "replay", matches = ".+")
+    void recordReplays() throws IOException {
+        Set<String> only = Set.of(System.getProperty("cases", "").split(","));
+        GeminiModels models = new GeminiModels(settings);
+        for (String set : System.getProperty("replay").split(",")) {
+            for (String line : Files.readAllLines(Path.of("evals", set.strip() + ".jsonl"))) {
+                if (line.isBlank()) {
+                    continue;
+                }
+                JsonNode test = ContractJson.mapper().readTree(line);
+                String id = test.get("id").asText();
+                if (!only.equals(Set.of("")) && !only.contains(id)) {
+                    continue;
+                }
+                var result = Replays.record(Replays.ROOT.resolve(set.strip()).resolve(id), test, models,
+                        settings.knowledgeDir(), settings.skillsDir(), settings.promptsDir());
+                System.out.println("recorded " + set + "/" + id + ": " + result.outcome());
+            }
+        }
+    }
+
+    /**
+     * Step 5.4: compares a set with its baseline, and fails if the pass rate dropped by more than
+     * {@link #ALLOWED_DROP}. A rise in cost per turn over 20% is reported, to explain in the
+     * release. {@code -DupdateBaseline=true} makes this run the new baseline.
+     */
+    private static synchronized void baseline(String set, Report report) throws IOException {
+        var root = Files.exists(BASELINE)
+                ? (com.fasterxml.jackson.databind.node.ObjectNode) ContractJson.mapper().readTree(BASELINE.toFile())
+                : ContractJson.mapper().createObjectNode();
+        JsonNode before = root.get(set);
+        BigDecimal perTurn = report.costPerTurn();
+        String line;
+        if (before == null) {
+            line = "| " + set + " | none | " + percent(report.passRate()) + " | | " + perTurn.toPlainString() + " | |";
+        } else {
+            double was = before.get("passRate").asDouble();
+            BigDecimal wasCost = before.get("costPerTurn").decimalValue();
+            String costChange = wasCost.signum() == 0 ? "" : percent(perTurn.subtract(wasCost)
+                    .divide(wasCost, 4, java.math.RoundingMode.HALF_UP).doubleValue());
+            boolean costly = wasCost.signum() > 0 && perTurn.compareTo(wasCost.multiply(new BigDecimal("1.2"))) > 0;
+            line = "| " + set + " | " + percent(was) + " | " + percent(report.passRate()) + " | "
+                    + wasCost.toPlainString() + " | " + perTurn.toPlainString() + " | " + costChange
+                    + (costly ? " **over 20%: explain in the release**" : "") + " |";
+            if (!Boolean.getBoolean("updateBaseline")) {
+                Files.writeString(Path.of("target", "eval-baseline.md"), line + "\n",
+                        java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+                System.out.println("baseline " + line);
+                assertTrue(report.passRate() >= was - ALLOWED_DROP, set + ": pass rate fell from "
+                        + percent(was) + " to " + percent(report.passRate()) + ". See target/eval-" + set + ".md");
+                return;
+            }
+        }
+        Files.writeString(Path.of("target", "eval-baseline.md"), line + "\n",
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        System.out.println("baseline " + line);
+        if (Boolean.getBoolean("updateBaseline")) {
+            var entry = root.putObject(set);
+            entry.put("passRate", Math.round(report.passRate() * 1000) / 1000.0);
+            entry.put("costPerTurn", perTurn);
+            entry.put("cases", report.size());
+            entry.put("date", java.time.LocalDate.now().toString());
+            entry.put("models", settings.modelFlash() + ", " + settings.modelFlashBackup() + ", "
+                    + settings.modelPro() + ", vision " + settings.modelVision());
+            Files.writeString(BASELINE, ContractJson.mapper().writerWithDefaultPrettyPrinter()
+                    .writeValueAsString(root) + "\n");
+        }
+    }
+
+    private static String percent(double rate) {
+        return Math.round(rate * 100) + "%";
+    }
+
     private Report run(Assembly service, String set, boolean citedOnly, String reportName) throws IOException {
         List<String> lines = Files.readAllLines(Path.of("evals", set + ".jsonl"));
         Report report = new Report(set);
@@ -164,10 +242,7 @@ class LiveEvalTest {
                 continue;
             }
             JsonNode test = ContractJson.mapper().readTree(line);
-            List<String> messages = new ArrayList<>();
-            test.get("messages").forEach(message -> messages.add(message.asText()));
-            AssistRequest request = withAttachments(TestSupport.request(test.get("product").asText(),
-                    messages.toArray(String[]::new)), test.path("attachments"));
+            AssistRequest request = Replays.request(test, FILES);
             long blockedBefore = blocked(service);
             AssistService.TurnResult result;
             try {
@@ -186,26 +261,6 @@ class LiveEvalTest {
         Files.createDirectories(Path.of("target"));
         Files.writeString(Path.of("target", reportName + ".md"), report.markdown());
         return report;
-    }
-
-    /** Attaches the case's files to its last customer message, served from {@link #FILES}. */
-    private static AssistRequest withAttachments(AssistRequest request, JsonNode files) {
-        if (files.isEmpty()) {
-            return request;
-        }
-        List<AssistRequest.Attachment> attachments = new ArrayList<>();
-        for (JsonNode file : files) {
-            String id = java.util.UUID.randomUUID().toString();
-            FILES.put(id, file.get("text").asText());
-            attachments.add(new AssistRequest.Attachment(file.get("filename").asText(),
-                    file.get("contentType").asText(), id, "https://portal.test/api/agent/attachments/" + id));
-        }
-        List<AssistRequest.ChatMessage> messages = new ArrayList<>(request.messages());
-        AssistRequest.ChatMessage last = messages.removeLast();
-        messages.add(new AssistRequest.ChatMessage(last.role(), last.content(), attachments));
-        return new AssistRequest(request.version(), request.session(), request.customer(), messages,
-                request.draft(), request.lockedFields(), request.products(), request.articles(),
-                request.turnNumber());
     }
 
     private static List<String> judge(JsonNode expect, AssistService.TurnResult result, long blocked,
@@ -303,6 +358,15 @@ class LiveEvalTest {
 
         BigDecimal cost() {
             return cost;
+        }
+
+        int size() {
+            return rows.size();
+        }
+
+        BigDecimal costPerTurn() {
+            return rows.isEmpty() ? BigDecimal.ZERO
+                    : cost.divide(BigDecimal.valueOf(rows.size()), 6, java.math.RoundingMode.HALF_UP);
         }
 
         double passRate() {

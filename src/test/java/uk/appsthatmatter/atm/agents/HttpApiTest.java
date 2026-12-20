@@ -88,6 +88,22 @@ class HttpApiTest {
         assertEquals(404, get("Bearer " + TOKEN, "/v1/runs?id=../etc").statusCode());
     }
 
+    @Test
+    void maintenanceNeedsTheTokenAndADatabaseForReports() throws Exception {
+        start(ScriptedModel.of());
+        HttpRequest.Builder sweep = HttpRequest.newBuilder(
+                URI.create("http://localhost:" + app.port() + "/v1/maintenance/retention"))
+                .POST(HttpRequest.BodyPublishers.noBody());
+        HttpClient http = HttpClient.newHttpClient();
+        assertEquals(401, http.send(sweep.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+        HttpResponse<String> swept = http.send(sweep.header("Authorization", "Bearer " + TOKEN).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, swept.statusCode());
+        assertTrue(swept.body().contains("\"store\":\"memory\""), swept.body());
+        assertEquals(401, get(null, "/v1/reports/not-covered").statusCode());
+        assertEquals(409, get("Bearer " + TOKEN, "/v1/reports/not-covered").statusCode());
+    }
+
     private HttpResponse<String> get(String authorization, String path) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + path));
         if (authorization != null) {

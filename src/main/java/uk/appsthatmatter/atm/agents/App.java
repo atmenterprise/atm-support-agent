@@ -13,6 +13,7 @@ import uk.appsthatmatter.atm.agents.bots.GeminiModels;
 import uk.appsthatmatter.atm.agents.bots.Product;
 import uk.appsthatmatter.atm.agents.ops.Database;
 import uk.appsthatmatter.atm.agents.ops.RunRetention;
+import uk.appsthatmatter.atm.agents.ops.TurnReport;
 import uk.appsthatmatter.atm.agents.ops.Telemetry;
 import uk.appsthatmatter.langbraid.core.journal.InMemoryRunStore;
 import uk.appsthatmatter.langbraid.core.journal.RunStore;
@@ -37,12 +38,14 @@ public final class App {
 
         RunStore store;
         Optional<RunRetention> retention = Optional.empty();
+        Optional<TurnReport> report = Optional.empty();
         if (database.isPresent()) {
             PostgresRunStore postgres = new PostgresRunStore(database.get(), settings.runTable());
             postgres.createTableIfMissing();
             store = postgres;
             retention = Optional.of(new RunRetention(database.get(), settings.runTable(),
                     settings.retention(), Clock.systemUTC()));
+            report = Optional.of(new TurnReport(database.get(), settings.runTable(), Clock.systemUTC()));
             LOG.info("runs are kept in PostgreSQL, table {}, for {} days", settings.runTable(),
                     settings.retention().toDays());
         } else {
@@ -68,7 +71,8 @@ public final class App {
                 telemetry.observer().isPresent() ? "on" : "off");
         retention.ifPresent(RunRetention::sweepIfDue);
 
-        Javalin app = HttpApi.create(assembly.service(), settings.agentToken()).start(settings.port());
+        Javalin app = HttpApi.create(assembly.service(), settings.agentToken(),
+                new HttpApi.Operations(retention, report)).start(settings.port());
         // The host sends SIGTERM before stopping an idle instance, with 30 seconds' grace.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             LOG.info("stopping");

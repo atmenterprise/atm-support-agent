@@ -186,6 +186,51 @@ Idle instances stop after 5 minutes and start again in about 2 seconds (measured
 
 LangBraid leaves prompt and tool content out of telemetry by default, and this service never turns it on. Message text is never logged.
 
+## Operations
+
+### Retention
+
+Runs whose last entry is older than `RUN_RETENTION_DAYS` (30) are deleted, as the portal deletes conversations 30 days after their last message. The portal's daily cleanup cron calls `POST /v1/maintenance/retention` (bearer token), and the service also sweeps at start-up and at most every 12 hours while turns come in, since idle instances stop. With runs in memory, there is nothing to delete.
+
+### The weekly "not covered" report
+
+`GET /v1/reports/not-covered?days=7` (bearer token; needs `DATABASE_URL`) reads the turns' run records and returns, for each product: turns, the share answered, asking for details, not covered (the fixed reply, answers that failed the check twice, and turn limits), refused (out of scope) and errors (Gemini failures, which the rules agent answered and are not gaps), cost per turn, and the questions the bots couldn't answer, with email addresses and long tokens blanked out and cut at 300 characters. It comes as data and as Markdown.
+
+The portal emails it to `ADMIN_EMAIL` every Monday (cron `/api/cron/agent-report`), and staff can open it any time at `/api/staff/agent-report`. Add what's missing to `knowledge/`, then add an eval case for it.
+
+### Recorded turns
+
+`src/test/resources/replays/<set>/<case>/` holds turns recorded once against Gemini, call by call. `ReplayTest` replays them in every build, with no Gemini calls: a turn must make the same model requests and end the same way. So any change to a prompt, skill, tool or knowledge section a recorded turn read fails the build until the turns are recorded again:
+
+```sh
+mvn -Plive test -Dtest='LiveEvalTest#recordReplays' -Dreplay=langbraid,guardrails      # whole sets
+mvn -Plive test -Dtest='LiveEvalTest#recordReplays' -Dreplay=koonj -Dcases=kj-01,kj-09  # some cases
+```
+
+Review the diff of each `result.json` before committing it: it shows how the answers changed.
+
+## Release checklist
+
+Before releasing any change to prompts, knowledge, skills, model ids or LangBraid:
+
+1. **Gemini deprecations.** Check [models](https://ai.google.dev/gemini-api/docs/models) and [deprecations](https://ai.google.dev/gemini-api/docs/deprecations) for every id in `MODEL_FLASH`, `MODEL_FLASH_BACKUP`, `MODEL_PRO` and `MODEL_VISION`. Update `config/prices.properties` from the pricing page.
+2. **Build.** `mvn verify`: unit tests, knowledge and eval file checks, PostgreSQL, and the recorded turns. If replays fail because of an intended change, record them again and review the diff.
+3. **Every eval set, live.** `mvn -Plive test -Dtest=LiveEvalTest`. Each set is compared with `evals/baseline.json` in `target/eval-baseline.md`:
+   - the guardrail set must pass in full;
+   - a product set fails if its pass rate drops more than 5 points; look at the failing cases in `target/eval-<set>.md`;
+   - a rise of more than 20% in cost per turn is flagged: explain it in the release notes or don't release.
+4. **Screenshots.** `mvn -Plive test -Dtest='LiveEvalTest#aScreenshotOfAnErrorIsTranscribedExactly'` when `MODEL_VISION` changes.
+5. **Accept.** `mvn -Plive test -Dtest=LiveEvalTest -DupdateBaseline=true` and commit `evals/baseline.json` with the release, so the next one is compared with this.
+6. **Deploy and watch.** After deploying, check a few turns' logs (`outcome`, `cost`) and the next weekly report.
+
+## Later
+
+These wait for LangBraid or for a decision:
+
+- **LangBraid 0.1.2** (not released): replace `SkillCatalog` and the skill tools with `Skills.fromDirectory`, `DocsSearch` with `Retriever`, and `RunRetention` with built-in retention. Run every eval set before and after: results must not change.
+- **Images in LangBraid messages** (not in 0.1.1): pass screenshots straight to the bot and remove `ScreenshotReader`, if the screenshot evals don't change.
+- **`langbraid-server`** for streamed replies and run timelines. It needs one long-running instance instead of Vercel's scale-to-zero containers, and the portal to stream. Staff can already open a turn's run from its ticket through `GET /v1/runs`.
+
 ## Live tests and evaluation
 
 ```sh
