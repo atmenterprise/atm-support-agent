@@ -1,8 +1,28 @@
-# atm-support-agent
+<p align="center">
+  <img src="docs/logo.svg" width="96" height="96" alt="ATM Support Agent logo: a robot wearing a support headset on a yellow tile">
+</p>
 
-The product support bots behind ATM Assist, the conversation customers have in the Apps That Matter support portal (`atm-support`) before a ticket exists. A Java 21 service on [LangBraid](https://github.com/atmenterprise/langbraid) 0.1.1 and Google Gemini. It speaks the portal's agent contract v1 (`docs/agent-api.md` in `atm-support`).
+<h1 align="center">atm-support-agent</h1>
 
-The design is `docs/plan-agent-bot.md` in `atm-support`, and the build order is `docs/plan-agent-bot-phases.md`. This is phase 1: the LangBraid bot, with every guardrail. The other products get a fixed "not ready" reply until their bots are added in phase 3.
+<p align="center">The product support bots behind ATM Assist in the Apps That Matter support portal.</p>
+
+ATM Assist is the conversation customers have in the Apps That Matter support portal (`atm-support`) before a ticket exists. This service writes its answers. It is a Java 21 service on [LangBraid](https://github.com/atmenterprise/langbraid) 0.1.1 and Google Gemini, and it speaks the portal's agent contract v1 (`docs/agent-api.md` in `atm-support`).
+
+There is one bot for each product (LangBraid, Koonj, Storage connectors and OpenMarkdown) and one for Apps That Matter itself. Each bot answers only from its own knowledge and skills, behind fixed guardrails. `BOTS` chooses which bots are on (by default only `langbraid`). Every other product gets a fixed "not ready" reply, and the portal's rules agent answers whenever this service fails.
+
+The design is `docs/plan-agent-bot.md` in `atm-support`, and the build order is `docs/plan-agent-bot-phases.md`. The logo, `docs/logo.svg`, is the portal's ATM Support mark (`public/atm-support-agent.svg` in `atm-support`) drawn as a bot.
+
+## Endpoints
+
+Every endpoint except `/health` needs the `AGENT_TOKEN` bearer token.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /health` | Answers `{"status":"ok"}` |
+| `POST /v1/assist` | Runs one customer turn, as JSON or streamed as server-sent events ([below](#showing-the-customer-what-its-doing)) |
+| `GET /v1/runs?id=<runId>` | A turn's LangBraid run record and a drawing of its path ([below](#opening-a-turns-run)) |
+| `POST /v1/maintenance/retention` | Deletes runs older than `RUN_RETENTION_DAYS` ([Retention](#retention)) |
+| `GET /v1/reports/not-covered?days=7` | The "not covered" report ([below](#the-weekly-not-covered-report)) |
 
 ## How a turn works
 
@@ -253,7 +273,7 @@ These wait for LangBraid or for a decision:
 
 - **LangBraid 0.1.2** (not released): replace `SkillCatalog` and the skill tools with `Skills.fromDirectory`, `DocsSearch` with `Retriever`, and `RunRetention` with built-in retention. Run every eval set before and after: results must not change.
 - **Images in LangBraid messages** (not in 0.1.1): pass screenshots straight to the bot and remove `ScreenshotReader`, if the screenshot evals don't change.
-- **`langbraid-server`** for streamed replies and run timelines. It needs one long-running instance instead of Vercel's scale-to-zero containers, and the portal to stream. Staff can already open a turn's run from its ticket through `GET /v1/runs`.
+- **`langbraid-server`** for run timelines. It needs one long-running instance instead of Vercel's scale-to-zero containers. Progress is already streamed by this service (`POST /v1/assist` over server-sent events), and staff can already open a turn's run from its ticket through `GET /v1/runs`.
 
 ## Live tests and evaluation
 
@@ -262,7 +282,11 @@ set -a; . ./.env; set +a
 mvn -Plive test -Dtest=LiveEvalTest
 ```
 
-This runs one live turn, then `evals/langbraid.jsonl` (a baseline: pass rate and tokens per turn) and `evals/guardrails.jsonl` (must pass in full), with reports in `target/eval-*.md`. Run it after any change to prompts, knowledge, skills or model ids. The cases are a starting set: replace them with real customer questions as they come in.
+This runs one live turn, then every product set (`langbraid`, `koonj`, `storage-connectors`, `openmarkdown`: a baseline of pass rate and tokens per turn) and `evals/guardrails.jsonl` (must pass in full), with reports in `target/eval-*.md` and the comparison with `evals/baseline.json` in `target/eval-baseline.md`. Run one set with `mvn -Plive test -Dtest='LiveEvalTest#productSet' -Dsets=koonj`. Run it after any change to prompts, knowledge, skills or model ids. The cases are a starting set: replace them with real customer questions as they come in.
+
+`evals/apps-that-matter.jsonl` is checked on every build but not yet run live by `LiveEvalTest`.
+
+CI (`.github/workflows`) builds LangBraid 0.1.1 from its tag, runs `mvn verify` (no Gemini calls) and builds the image on every push and pull request.
 
 ## Configuration
 

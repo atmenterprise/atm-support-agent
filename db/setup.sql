@@ -11,13 +11,14 @@
 
 \set ON_ERROR_STOP on
 
-do $$ begin
-  if exists (select from pg_roles where rolname = 'agents_service') then
-    alter role agents_service login password 'agent_password';
-  else
-    create role agents_service login password 'agent_password';
-  end if;
-end $$;
+-- do $$ begin
+--  if exists (select from pg_roles where rolname = 'agents_service') then
+--    alter role agents_service login password 'agent_password';
+--  else
+--    create role agents_service login password 'agent_password';
+--  end if;
+--end $$;
+create role agents_service login password 'agent_password';
 
 grant agents_service to current_user with set true, inherit false;
 create schema if not exists agents authorization agents_service;
