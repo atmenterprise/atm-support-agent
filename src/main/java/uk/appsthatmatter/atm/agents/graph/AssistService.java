@@ -19,6 +19,7 @@ import uk.appsthatmatter.atm.agents.contract.DraftPatch;
 import uk.appsthatmatter.atm.agents.guardrails.AnswerCheck;
 import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents;
 import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents.Reason;
+import uk.appsthatmatter.atm.agents.guardrails.Progress;
 import uk.appsthatmatter.atm.agents.guardrails.Refusals;
 import uk.appsthatmatter.atm.agents.guardrails.Turn;
 import uk.appsthatmatter.atm.agents.ops.RunCost;
@@ -75,6 +76,12 @@ public final class AssistService {
             Duration duration) {}
 
     public TurnResult answer(AssistRequest request) {
+        return answer(request, Progress.NONE);
+    }
+
+    /** @param progress told what the turn is doing as it happens; a step is never told twice in a row */
+    public TurnResult answer(AssistRequest request, Progress progress) {
+        Progress steps = distinct(progress);
         retention.ifPresent(RunRetention::sweepIfDue);
         long started = System.nanoTime();
         Router.Decision decision = Router.decide(request, enabled, refusals.text(Refusals.STILL_STUCK));
@@ -84,8 +91,8 @@ public final class AssistService {
                 .flatMap(message -> message.attachments().stream())
                 .filter(attachment -> !attachment.id().isEmpty())
                 .toList();
-        enabled.forEach(id -> turns.put(id, new Turn(Product.get(id), events, attachments)));
-        Graph<AssistTurn> graph = graphs.build(turns, decision.escalation());
+        enabled.forEach(id -> turns.put(id, new Turn(Product.get(id), events, attachments, steps)));
+        Graph<AssistTurn> graph = graphs.build(turns, decision.escalation(), steps);
         // The product may change in the graph, when triage chooses one.
         Turn turn = turns.get(decision.product());
 
@@ -179,6 +186,23 @@ public final class AssistService {
         Map<String, Turn> turns = new LinkedHashMap<>();
         enabled.forEach(product -> turns.put(product, new Turn(Product.get(product), events)));
         return graphs.build(turns, 0);
+    }
+
+    /** Leaves out a step that repeats the one before, such as a second search in a row. */
+    static Progress distinct(Progress progress) {
+        if (progress == Progress.NONE) {
+            return progress;
+        }
+        String[] last = {null};
+        return (kind, label) -> {
+            synchronized (last) {
+                if (label.equals(last[0])) {
+                    return;
+                }
+                last[0] = label;
+                progress.step(kind, label);
+            }
+        };
     }
 
     private static Set<String> sections(Map<String, Turn> turns, String product) {

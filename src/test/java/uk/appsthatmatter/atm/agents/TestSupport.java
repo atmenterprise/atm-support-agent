@@ -70,7 +70,7 @@ public final class TestSupport {
     }
 
     /** A model for escalation level 0, another for levels 1 and 2, and triage (or null). */
-    public static Models models(ScriptedModel model, ScriptedModel escalated, ScriptedModel triage) {
+    public static Models models(ChatModel model, ChatModel escalated, ChatModel triage) {
         return new Models() {
             @Override
             public java.util.Optional<ChatModel> triage() {

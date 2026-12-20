@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.appsthatmatter.atm.agents.contract.AssistRequest;
 import uk.appsthatmatter.atm.agents.graph.TurnPrompt;
+import uk.appsthatmatter.atm.agents.guardrails.Progress;
 import uk.appsthatmatter.atm.agents.guardrails.Turn;
 import uk.appsthatmatter.langbraid.core.schema.Description;
 import uk.appsthatmatter.langbraid.core.tool.Tool;
@@ -63,6 +64,9 @@ public final class AttachmentTools {
         }
         AssistRequest.Attachment attachment = found.get();
         return ToolOutput.of(turn.attachmentText(attachment.id(), () -> {
+            String name = Progress.fileName(attachment.filename());
+            turn.progress().step(Progress.Kind.ATTACHMENT, IMAGES.contains(attachment.contentType())
+                    ? "Reading the text in " + name : "Reading " + name);
             String text = text(attachment);
             turn.ledger().attachment(attachment.id(), text);
             return wrap(attachment, text);

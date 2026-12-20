@@ -20,6 +20,7 @@ public final class Turn {
     private final Map<String, AtomicInteger> calls = new ConcurrentHashMap<>();
     private final List<AssistRequest.Attachment> attachments;
     private final Map<String, String> attachmentTexts = new ConcurrentHashMap<>();
+    private final Progress progress;
 
     public Turn(Product product, GuardrailEvents events) {
         this(product, events, List.of());
@@ -27,9 +28,20 @@ public final class Turn {
 
     /** @param attachments every file attached in the conversation, which read_attachment may read */
     public Turn(Product product, GuardrailEvents events, List<AssistRequest.Attachment> attachments) {
+        this(product, events, attachments, Progress.NONE);
+    }
+
+    /** @param progress told what the bot's tools are doing, for the customer to see */
+    public Turn(Product product, GuardrailEvents events, List<AssistRequest.Attachment> attachments,
+            Progress progress) {
         this.product = product;
         this.events = events;
         this.attachments = List.copyOf(attachments);
+        this.progress = progress;
+    }
+
+    public Progress progress() {
+        return progress;
     }
 
     public List<AssistRequest.Attachment> attachments() {

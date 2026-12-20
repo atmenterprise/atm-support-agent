@@ -1,6 +1,7 @@
 package uk.appsthatmatter.atm.agents.skills;
 
 import java.util.List;
+import uk.appsthatmatter.atm.agents.guardrails.Progress;
 import uk.appsthatmatter.atm.agents.guardrails.Turn;
 import uk.appsthatmatter.langbraid.core.schema.Description;
 import uk.appsthatmatter.langbraid.core.tool.Tool;
@@ -41,6 +42,8 @@ public final class SkillTools {
                                 + ". Use a name from the list of skills.");
                     }
                     turn.ledger().skill(skill.get().name());
+                    turn.progress().step(Progress.Kind.SKILL,
+                            "Following the “" + skill.get().name().replace('-', ' ') + "” steps");
                     StringBuilder out = new StringBuilder("<skill name=\"")
                             .append(skill.get().name()).append("\">\n")
                             .append(skill.get().body()).append("\n</skill>");

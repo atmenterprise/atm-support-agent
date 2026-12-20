@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import uk.appsthatmatter.atm.agents.bots.Product;
+import uk.appsthatmatter.atm.agents.guardrails.Progress;
 import uk.appsthatmatter.atm.agents.guardrails.Turn;
 import uk.appsthatmatter.langbraid.core.schema.Description;
 import uk.appsthatmatter.langbraid.core.tool.Tool;
@@ -48,7 +49,7 @@ public final class KnowledgeTools {
                         + " notes. Returns the " + RESULTS + " best sections, each with its id,"
                         + " headings, source link and the start of its text.",
                 Query.class, ToolEffect.READ_ONLY,
-                (input, context) -> results(input.query(), product.ownFolders(), turn));
+                (input, context) -> results(input.query(), product.ownFolders(), product.name(), turn));
     }
 
     public Tool searchRelatedDocs(Turn turn) {
@@ -57,7 +58,7 @@ public final class KnowledgeTools {
                 "Search " + related.name() + "'s documentation, for problems that involve both "
                         + turn.product().name() + " and " + related.name() + ".",
                 Query.class, ToolEffect.READ_ONLY,
-                (input, context) -> results(input.query(), List.of(related.id()), turn));
+                (input, context) -> results(input.query(), List.of(related.id()), related.name(), turn));
     }
 
     public Tool readSection(Turn turn) {
@@ -72,10 +73,12 @@ public final class KnowledgeTools {
                 (input, context) -> read(input.id(), folders, turn));
     }
 
-    private ToolOutput results(String query, Collection<String> folders, Turn turn) {
+    private ToolOutput results(String query, Collection<String> folders, String productName, Turn turn) {
         if (query == null || query.isBlank()) {
             return ToolOutput.error("Give a query.");
         }
+        // The query is model output, so the customer sees only what is searched, not for what.
+        turn.progress().step(Progress.Kind.SEARCH, "Searching the " + productName + " documentation");
         List<DocsSearch.Hit> hits = search.search(query, folders, RESULTS);
         if (hits.isEmpty()) {
             return ToolOutput.of("No sections match. Try other words, or tell the customer this"
@@ -110,6 +113,10 @@ public final class KnowledgeTools {
             return ToolOutput.error("There is no section " + id + " that this assistant may read."
                     + " Use an id from a search result.");
         }
+        String path = section.headingPath();
+        int cut = path.lastIndexOf(" > ");
+        turn.progress().step(Progress.Kind.READ,
+                "Reading “" + (cut < 0 ? path : path.substring(cut + 3)) + "”");
         StringBuilder out = new StringBuilder();
         List<ToolOutput.Source> sources = new ArrayList<>();
         for (Section part : knowledge.withSubsections(section)) {

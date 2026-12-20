@@ -17,6 +17,7 @@ import uk.appsthatmatter.atm.agents.contract.QuickReply;
 import uk.appsthatmatter.atm.agents.guardrails.AnswerCheck;
 import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents;
 import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents.Reason;
+import uk.appsthatmatter.atm.agents.guardrails.Progress;
 import uk.appsthatmatter.atm.agents.guardrails.Refusals;
 import uk.appsthatmatter.atm.agents.guardrails.Turn;
 import uk.appsthatmatter.langbraid.core.agent.Graph;
@@ -80,6 +81,15 @@ public final class AssistGraph {
      * @param escalation the level {@link Router} worked out, which chooses the bots' models
      */
     public Graph<AssistTurn> build(Map<String, Turn> turns, int escalation) {
+        return build(turns, escalation, Progress.NONE);
+    }
+
+    /**
+     * @param turns one {@link Turn} per enabled product
+     * @param escalation the level {@link Router} worked out, which chooses the bots' models
+     * @param progress told when triage, a bot and the check start, for the customer to see
+     */
+    public Graph<AssistTurn> build(Map<String, Turn> turns, int escalation, Progress progress) {
         List<String> targets = new ArrayList<>(enabled);
         targets.add(Router.ASK_PRODUCT);
         targets.add(Router.NOT_READY);
@@ -90,7 +100,10 @@ public final class AssistGraph {
                 .step("route", ToolEffect.READ_ONLY, this::route)
                 .step(Router.ASK_PRODUCT, ToolEffect.READ_ONLY, this::askProduct)
                 .step(Router.NOT_READY, ToolEffect.READ_ONLY, this::notReady)
-                .step("check", ToolEffect.READ_ONLY, state -> check(state, turns))
+                .step("check", ToolEffect.READ_ONLY, state -> {
+                    progress.step(Progress.Kind.CHECK, "Checking the answer against the documentation");
+                    return check(state, turns);
+                })
                 .start("route")
                 .route("route", this::next, targets.toArray(String[]::new))
                 .edge(Router.ASK_PRODUCT, Graph.END)
@@ -98,7 +111,10 @@ public final class AssistGraph {
         triage.ifPresent(node -> {
             List<String> afterTriage = new ArrayList<>(enabled);
             afterTriage.addAll(List.of(Router.ASK_PRODUCT, Router.NOT_READY, OUT_OF_SCOPE));
-            graph.agent(TRIAGE, node.agent(), state -> Triage.render(state.request()),
+            graph.agent(TRIAGE, node.agent(), state -> {
+                        progress.step(Progress.Kind.THINK, "Working out which product this is about");
+                        return Triage.render(state.request());
+                    },
                             AssistTurn::triaged)
                     .route(TRIAGE, this::afterTriage, afterTriage.toArray(String[]::new))
                     .step(OUT_OF_SCOPE, ToolEffect.READ_ONLY, this::outOfScope)
@@ -108,8 +124,11 @@ public final class AssistGraph {
             Product product = Product.get(id);
             Turn turn = turns.get(id);
             graph.agent(id, bots.bot(product, escalation, turn),
-                    state -> TurnPrompt.render(state)
-                            + bots.escalationNote(product, state.escalation(), turn),
+                    state -> {
+                        progress.step(Progress.Kind.THINK, thinking(product, state));
+                        return TurnPrompt.render(state)
+                                + bots.escalationNote(product, state.escalation(), turn);
+                    },
                     AssistTurn::answered);
             graph.edge(id, "check");
         }
@@ -124,6 +143,16 @@ public final class AssistGraph {
                         .withMaxModelCalls(escalation > 0 ? 24 : 14)
                         .withMaxDuration(Duration.ofSeconds(42)))
                 .build();
+    }
+
+    /** What the customer sees when a bot starts. */
+    static String thinking(Product product, AssistTurn state) {
+        if (state.repairs() > 0) {
+            return "Improving the answer";
+        }
+        return state.escalation() > 0
+                ? "Taking a closer look at your " + product.name() + " problem"
+                : "Looking into your " + product.name() + " question";
     }
 
     /** The decision {@link Router} made, for the given request. */

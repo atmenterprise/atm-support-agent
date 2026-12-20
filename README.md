@@ -59,6 +59,25 @@ flowchart TD
 - **check** applies the output guardrails: every source was read this turn, every link and version number comes from what was read or what the customer gave, nothing looks like a secret, and the portal's own rules. A failing answer goes back to the bot at most twice, then the customer gets the fixed "not covered" reply. When the customer hadn't chosen a product, the answer sets it in the draft.
 - **not_ready** answers for a product whose bot isn't turned on in `BOTS`.
 
+### Showing the customer what it's doing
+
+When the portal accepts `text/event-stream`, `POST /v1/assist` streams the turn's steps as server-sent events, then the answer (`docs/agent-api.md` in `atm-support`, "Showing progress"). The portal shows them live under ATM Assist's avatar, and keeps them with the reply under "Worked for …". A plain JSON request is answered as before.
+
+Every label is fixed text written by this service (`guardrails/Progress`), never model output: the customer sees *that* the bot searched a product's documentation, never the query the model wrote.
+
+| When | Label |
+| --- | --- |
+| triage starts | Working out which product this is about |
+| a bot starts | Looking into your <product> question (at escalation: Taking a closer look at your <product> problem) |
+| a bot starts again after the check sent its answer back | Improving the answer |
+| `search_docs`, `search_related_docs` | Searching the <product> documentation |
+| `read_section` | Reading “<the section's heading>” |
+| `load_skill` | Following the “<skill name>” steps |
+| `read_attachment`, the first time per file | Reading <file name> (screenshots: Reading the text in <file name>) |
+| check starts | Checking the answer against the documentation |
+
+A step that repeats the one before isn't sent. If the portal stops listening, the turn still finishes and is journalled.
+
 ### Attachments
 
 The portal sends each attachment's `id` and a signed URL valid for 5 minutes. `read_attachment(id)` fetches it from `PORTAL_ORIGIN` and nowhere else (another host, credentials in the URL or a redirect are refused), at most 3 times a turn:
