@@ -17,16 +17,6 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      # LangBraid 0.1.1 is tagged but not yet on Maven Central. Until it is, build the tag.
-      # Remove these two steps once https://repo1.maven.org/maven2/uk/appsthatmatter/langbraid/langbraid-core/0.1.1/ exists.
-      - uses: actions/checkout@v4
-        with:
-          repository: atmenterprise/langbraid
-          ref: '0.1.1'
-          path: langbraid
-      - name: Install LangBraid 0.1.1 locally
-        working-directory: langbraid
-        run: mvn -B -ntp -q install -DskipTests -pl langbraid-bom,langbraid-core,langbraid-test,langbraid-gemini,langbraid-postgres,langbraid-otel,langbraid-otel-setup -am
       # Unit, guardrail, graph, knowledge-file and PostgreSQL (Testcontainers) tests. Live Gemini tests are excluded.
       - run: mvn -B -ntp verify
       - name: Build the image

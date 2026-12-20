@@ -158,15 +158,7 @@ A section's id is `<product>/<file>#<heading>[/<subheading>]`, such as `langbrai
 
 ## Running it
 
-Needs Java 21 and Maven. LangBraid 0.1.1 isn't on Maven Central yet: until it is, install it from its tag:
-
-```sh
-git -C ../langbraid fetch --tags
-git -C ../langbraid worktree add /tmp/langbraid-0.1.1 0.1.1
-(cd /tmp/langbraid-0.1.1 && mvn -q install -DskipTests -pl langbraid-bom,langbraid-core,langbraid-test,langbraid-gemini,langbraid-postgres,langbraid-otel,langbraid-otel-setup -am)
-```
-
-Then:
+Needs Java 21 and Maven. LangBraid 0.1.1 comes from Maven Central.
 
 ```sh
 mvn verify                                  # tests, no Gemini calls; the PostgreSQL test needs Docker
@@ -176,7 +168,7 @@ set -a; . ./.env; set +a
 java -jar target/atm-support-agent-0.1.0-SNAPSHOT.jar
 ```
 
-Or as a container, as it runs in production (the image builds LangBraid from its tag itself):
+Or as a container, as it runs in production:
 
 ```sh
 docker build -t atm-support-agent .
@@ -286,7 +278,7 @@ This runs one live turn, then every product set (`langbraid`, `koonj`, `storage-
 
 `evals/apps-that-matter.jsonl` is checked on every build but not yet run live by `LiveEvalTest`.
 
-CI (`.github/workflows`) builds LangBraid 0.1.1 from its tag, runs `mvn verify` (no Gemini calls) and builds the image on every push and pull request.
+CI (`.github/workflows`) runs `mvn verify` (no Gemini calls) and builds the image on every push and pull request.
 
 ## Configuration
 

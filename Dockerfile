@@ -4,23 +4,8 @@
 #   docker build -t atm-support-agent .
 #   docker run --rm -p 8080:8080 --env-file .env atm-support-agent
 
-# LangBraid 0.1.1 is tagged but not yet on Maven Central, so it's built from its tag.
-# Once it's published, build with --build-arg LANGBRAID_FROM_SOURCE=false (or delete this stage's RUN).
-FROM maven:3.9-eclipse-temurin-21 AS langbraid
-ARG LANGBRAID_FROM_SOURCE=true
-ARG LANGBRAID_REF=0.1.1
-RUN mkdir -p /root/.m2/repository && if [ "$LANGBRAID_FROM_SOURCE" = "true" ]; then \
-      curl -fsSL "https://github.com/atmenterprise/langbraid/archive/refs/tags/${LANGBRAID_REF}.tar.gz" \
-        | tar -xz -C /tmp \
-      && cd "/tmp/langbraid-${LANGBRAID_REF}" \
-      && mvn -B -ntp -q install -DskipTests \
-           -pl langbraid-bom,langbraid-core,langbraid-gemini,langbraid-postgres,langbraid-otel,langbraid-otel-setup -am \
-      && rm -rf "/tmp/langbraid-${LANGBRAID_REF}"; \
-    fi
-
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /build
-COPY --from=langbraid /root/.m2/repository /root/.m2/repository
 COPY pom.xml ./
 RUN mvn -B -ntp -q dependency:go-offline -Dexcludes=uk.appsthatmatter.langbraid:langbraid-test || true
 COPY src ./src
