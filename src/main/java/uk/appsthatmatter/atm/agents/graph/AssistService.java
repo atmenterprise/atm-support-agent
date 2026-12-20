@@ -1,8 +1,12 @@
 package uk.appsthatmatter.atm.agents.graph;
 
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import uk.appsthatmatter.atm.agents.bots.Outcome;
@@ -16,8 +20,12 @@ import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents;
 import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents.Reason;
 import uk.appsthatmatter.atm.agents.guardrails.Refusals;
 import uk.appsthatmatter.atm.agents.guardrails.Turn;
+import uk.appsthatmatter.atm.agents.ops.RunCost;
+import uk.appsthatmatter.atm.agents.ops.RunRetention;
+import uk.appsthatmatter.atm.agents.ops.Telemetry;
 import uk.appsthatmatter.langbraid.core.agent.Graph;
 import uk.appsthatmatter.langbraid.core.agent.RunOptions;
+import uk.appsthatmatter.langbraid.core.journal.ConflictException;
 import uk.appsthatmatter.langbraid.core.run.AgentException;
 import uk.appsthatmatter.langbraid.core.run.RunId;
 import uk.appsthatmatter.langbraid.core.run.RunResult;
@@ -33,20 +41,26 @@ public final class AssistService {
     private final Refusals refusals;
     private final GuardrailEvents events;
     private final Set<String> enabled;
+    private final Telemetry telemetry;
+    private final Optional<RunRetention> retention;
 
     public AssistService(AssistGraph graphs, AnswerCheck answerCheck, Refusals refusals,
-            GuardrailEvents events, Set<String> enabled) {
+            GuardrailEvents events, Set<String> enabled, Telemetry telemetry,
+            Optional<RunRetention> retention) {
         this.graphs = graphs;
         this.answerCheck = answerCheck;
         this.refusals = refusals;
         this.events = events;
         this.enabled = Set.copyOf(enabled);
+        this.telemetry = telemetry;
+        this.retention = retention;
     }
 
     /**
      * What a turn produced: the answer for the portal, and what the evaluation sets look at.
      *
      * @param state the graph's final state, or null if the turn hit a limit
+     * @param cost what the turn's model calls cost, if every model has a price
      */
     public record TurnResult(
             AssistResponse response,
@@ -55,26 +69,38 @@ public final class AssistService {
             AssistTurn state,
             Set<String> sectionsRead,
             Set<String> skillsLoaded,
-            Usage usage) {}
+            Usage usage,
+            Optional<BigDecimal> cost,
+            Duration duration) {}
 
     public TurnResult answer(AssistRequest request) {
+        retention.ifPresent(RunRetention::sweepIfDue);
+        long started = System.nanoTime();
         Router.Decision decision = Router.decide(request, enabled, refusals.text(Refusals.STILL_STUCK));
         Map<String, Turn> turns = new LinkedHashMap<>();
         enabled.forEach(id -> turns.put(id, new Turn(Product.get(id), events)));
         Graph<AssistTurn> graph = graphs.build(turns, decision.escalation());
-        RunId runId = runId(request);
         Turn turn = turns.get(decision.product());
 
+        RunId runId = runId(request);
         RunResult<AssistTurn> result;
         try {
-            result = graph.run(AssistTurn.start(request), RunOptions.defaults().withRunId(runId));
+            result = run(graph, request, runId);
+        } catch (ConflictException e) {
+            // The same session and turn number ran before, for example after a portal retry.
+            runId = new RunId(runId.value() + "-" + Integer.toString(
+                    ThreadLocalRandom.current().nextInt(36 * 36 * 36 * 36), 36));
+            result = runOrLimit(graph, request, runId, decision);
         } catch (AgentException e) {
-            if (!reachedLimit(e)) {
-                LOG.warn("turn run={} product={} failed: {}", runId, decision.product(), e.getMessage());
-                throw e;
-            }
-            return limitReached(request, decision, runId, turn, Usage.NONE);
+            result = limitOrThrow(e, runId, decision);
         }
+        Duration took = Duration.ofNanos(System.nanoTime() - started);
+        Optional<BigDecimal> cost = RunCost.of(graph, runId);
+
+        if (result == null) {
+            return limitReached(request, decision, runId, turn, Usage.NONE, cost, took);
+        }
+        RunId id = runId;
         return switch (result) {
             case RunResult.Completed<AssistTurn> done -> {
                 AssistTurn state = done.output();
@@ -85,36 +111,65 @@ public final class AssistService {
                             events.record(state.product(), Reason.NOT_COVERED, outcome.name());
                     default -> { }
                 }
-                LOG.info("turn run={} product={} escalation={} outcome={} tokens={}", runId,
-                        state.product(), state.escalation(), outcome, done.usage().totalTokens());
-                yield new TurnResult(AssistResponse.of(state.result().orElseThrow(), runId.value()),
+                finished(id, state.product(), state.escalation(), outcome, done.usage(), cost, took);
+                yield new TurnResult(AssistResponse.of(state.result().orElseThrow(), id.value()),
                         outcome, state.product(), state,
                         turn == null ? Set.of() : turn.ledger().sections(),
                         turn == null ? Set.of() : turn.ledger().skills(),
-                        done.usage());
+                        done.usage(), cost, took);
             }
             case RunResult.LimitReached<AssistTurn> stopped ->
-                    limitReached(request, decision, runId, turn, stopped.usage());
+                    limitReached(request, decision, id, turn, stopped.usage(), cost, took);
             case RunResult.AwaitingDecision<AssistTurn> waiting ->
                     throw new IllegalStateException("The graph has no approvals, but run "
-                            + runId + " is waiting for one");
+                            + id + " is waiting for one");
             case RunResult.Cancelled<AssistTurn> cancelled ->
-                    throw new IllegalStateException("Run " + runId + " was cancelled");
+                    throw new IllegalStateException("Run " + id + " was cancelled");
         };
     }
 
+    private static RunResult<AssistTurn> run(Graph<AssistTurn> graph, AssistRequest request, RunId runId) {
+        return graph.run(AssistTurn.start(request), RunOptions.defaults().withRunId(runId));
+    }
+
+    private RunResult<AssistTurn> runOrLimit(Graph<AssistTurn> graph, AssistRequest request,
+            RunId runId, Router.Decision decision) {
+        try {
+            return run(graph, request, runId);
+        } catch (AgentException e) {
+            return limitOrThrow(e, runId, decision);
+        }
+    }
+
+    /** Null if the run stopped at a limit; otherwise the run failed, and so does the turn. */
+    private RunResult<AssistTurn> limitOrThrow(AgentException e, RunId runId, Router.Decision decision) {
+        if (reachedLimit(e)) {
+            return null;
+        }
+        LOG.warn("turn run={} product={} failed: {}", runId, decision.product(), e.getMessage());
+        throw e;
+    }
+
     private TurnResult limitReached(AssistRequest request, Router.Decision decision, RunId runId,
-            Turn turn, Usage usage) {
+            Turn turn, Usage usage, Optional<BigDecimal> cost, Duration took) {
         String product = decision.product();
         events.record(product, Reason.TURN_LIMIT, "");
-        LOG.info("turn run={} product={} outcome=TURN_LIMIT", runId, product);
+        finished(runId, product, decision.escalation(), Outcome.TURN_LIMIT, usage, cost, took);
         AssistAnswer answer = answerCheck.fixed(Refusals.TURN_LIMIT,
                 Product.find(product).orElse(null), request, DraftPatch.EMPTY);
         return new TurnResult(AssistResponse.of(answer, runId.value()), Outcome.TURN_LIMIT,
                 product, null,
                 turn == null ? Set.of() : turn.ledger().sections(),
                 turn == null ? Set.of() : turn.ledger().skills(),
-                usage);
+                usage, cost, took);
+    }
+
+    private void finished(RunId runId, String product, int escalation, Outcome outcome,
+            Usage usage, Optional<BigDecimal> cost, Duration took) {
+        telemetry.turn(product, outcome, cost, took);
+        LOG.info("turn run={} product={} escalation={} outcome={} tokens={} cost={} ms={}", runId,
+                product, escalation, outcome, usage.totalTokens(),
+                cost.map(BigDecimal::toPlainString).orElse("unknown"), took.toMillis());
     }
 
     /** {@code assist/<session id>/<turn>}, so staff can find a turn's run from its ticket. */

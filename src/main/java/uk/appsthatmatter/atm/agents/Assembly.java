@@ -3,6 +3,7 @@ package uk.appsthatmatter.atm.agents;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import uk.appsthatmatter.atm.agents.bots.BotFactory;
 import uk.appsthatmatter.atm.agents.bots.BotPrompts;
 import uk.appsthatmatter.atm.agents.bots.Models;
@@ -18,6 +19,10 @@ import uk.appsthatmatter.atm.agents.knowledge.KnowledgeBase;
 import uk.appsthatmatter.atm.agents.knowledge.KnowledgeTools;
 import uk.appsthatmatter.atm.agents.skills.SkillCatalog;
 import uk.appsthatmatter.atm.agents.skills.SkillTools;
+import uk.appsthatmatter.atm.agents.ops.RunRetention;
+import uk.appsthatmatter.atm.agents.ops.Telemetry;
+import uk.appsthatmatter.langbraid.core.journal.InMemoryRunStore;
+import uk.appsthatmatter.langbraid.core.journal.RunStore;
 
 /** Reads the files, checks them, and wires the service. Fails fast on any problem. */
 public record Assembly(
@@ -30,20 +35,40 @@ public record Assembly(
         AssistGraph graph,
         AssistService service) {
 
+    /**
+     * Where runs are kept and reported.
+     *
+     * @param retention deletes old runs, when they are kept in PostgreSQL
+     */
+    public record Infrastructure(RunStore store, Telemetry telemetry, Optional<RunRetention> retention) {
+
+        /** One in-memory store (the latest 1,000 runs) and no telemetry: local runs and tests. */
+        public static Infrastructure local() {
+            return new Infrastructure(new InMemoryRunStore(), Telemetry.none(), Optional.empty());
+        }
+    }
+
     public static Assembly create(
             Path knowledgeDir, Path skillsDir, Path promptsDir, List<String> enabled, Models models) {
+        return create(knowledgeDir, skillsDir, promptsDir, enabled, models, Infrastructure.local());
+    }
+
+    public static Assembly create(Path knowledgeDir, Path skillsDir, Path promptsDir,
+            List<String> enabled, Models models, Infrastructure infrastructure) {
         KnowledgeBase knowledge = KnowledgeBase.load(knowledgeDir, Product.folders());
         SkillCatalog skills = SkillCatalog.load(skillsDir, Product.folders());
         Refusals refusals = Refusals.load(promptsDir.resolve("refusals.md"));
-        GuardrailEvents events = new GuardrailEvents();
+        Telemetry telemetry = infrastructure.telemetry();
+        GuardrailEvents events = new GuardrailEvents(telemetry::guardrail);
         ToolAllowList allowList = new ToolAllowList(
                 new KnowledgeTools(knowledge, new Bm25Search(knowledge)), new SkillTools(skills));
         BotFactory bots = new BotFactory(models, BotPrompts.load(promptsDir, enabled), skills, allowList);
         bots.checkModels();
         AnswerCheck check = new AnswerCheck(knowledge, skills, refusals);
-        AssistGraph graph = new AssistGraph(bots, check, refusals, events, enabled);
+        AssistGraph graph = new AssistGraph(bots, check, refusals, events, enabled,
+                infrastructure.store(), telemetry.observer());
         AssistService service = new AssistService(graph, check, refusals, events,
-                new LinkedHashSet<>(enabled));
+                new LinkedHashSet<>(enabled), telemetry, infrastructure.retention());
         return new Assembly(knowledge, skills, refusals, events, allowList, bots, graph, service);
     }
 }

@@ -25,10 +25,26 @@ public class GuardrailEvents {
 
     private static final Logger LOG = LoggerFactory.getLogger(GuardrailEvents.class);
 
+    /** Receives every event, for example to count it in telemetry. */
+    @FunctionalInterface
+    public interface Listener {
+        void event(String product, String reason);
+    }
+
     private final Map<String, AtomicLong> counts = new ConcurrentHashMap<>();
+    private final Listener listener;
+
+    public GuardrailEvents() {
+        this((product, reason) -> { });
+    }
+
+    public GuardrailEvents(Listener listener) {
+        this.listener = listener;
+    }
 
     public void record(String product, Reason reason, String detail) {
         counts.computeIfAbsent(key(product, reason), key -> new AtomicLong()).incrementAndGet();
+        listener.event(product, reason.name().toLowerCase(java.util.Locale.ROOT));
         LOG.info("guardrail product={} reason={} detail={}", product, reason, detail);
     }
 
