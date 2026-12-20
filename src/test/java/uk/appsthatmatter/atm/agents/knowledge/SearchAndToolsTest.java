@@ -51,6 +51,18 @@ class SearchAndToolsTest {
     }
 
     @Test
+    void theCompanyBotSearchesAndReadsOnlyTheSharedNotes() throws Exception {
+        Turn turn = turn("apps-that-matter");
+        String result = call(tools.searchDocs(turn), "{\"query\":\"checksum mismatch limit bugs\"}").content();
+        assertTrue(result.contains("_shared/help#where-to-report-bugs"), result);
+        assertFalse(result.contains("id=\"langbraid/") || result.contains("id=\"koonj/"), result);
+        assertTrue(call(tools.readSection(turn),
+                "{\"id\":\"langbraid/troubleshooting#run-ends-with-limitreached\"}").error());
+        assertEquals(List.of("_shared"), Product.COMPANY.ownFolders());
+        assertFalse(Product.folders().contains("apps-that-matter"), "it has no folder of its own");
+    }
+
+    @Test
     void relatedSearchSeesOnlyTheRelatedProduct() throws Exception {
         Turn koonj = turn("koonj");
         String fromKoonj = call(tools.searchRelatedDocs(koonj), "{\"query\":\"access denied checksum\"}").content();

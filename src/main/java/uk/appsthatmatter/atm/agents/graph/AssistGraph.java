@@ -150,6 +150,9 @@ public final class AssistGraph {
         if (state.repairs() > 0) {
             return "Improving the answer";
         }
+        if (product.isCompany()) {
+            return "Looking into your question about Apps That Matter";
+        }
         return state.escalation() > 0
                 ? "Taking a closer look at your " + product.name() + " problem"
                 : "Looking into your " + product.name() + " question";
@@ -174,7 +177,10 @@ public final class AssistGraph {
         return switch (decision.kind()) {
             case OUT_OF_SCOPE -> OUT_OF_SCOPE;
             case UNCLEAR -> Router.ASK_PRODUCT;
-            case PRODUCT -> enabled.contains(state.product()) ? state.product() : Router.NOT_READY;
+            case PRODUCT -> enabled.contains(state.product()) ? state.product()
+                    // Without the company bot, the customer is asked for the product, as before.
+                    : state.product().equals(Product.COMPANY_ID) ? Router.ASK_PRODUCT
+                    : Router.NOT_READY;
         };
     }
 

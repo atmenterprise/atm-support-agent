@@ -34,6 +34,28 @@ class RouterTest {
     }
 
     @Test
+    void theCompanyBotAnswersWhenOnlyAppsThatMatterIsNamed() {
+        Set<String> withCompany = Set.of("langbraid", "apps-that-matter");
+        assertEquals("apps-that-matter", Router.decide(TestSupport.request("",
+                "How do I contact Apps That Matter?"), withCompany, "Still stuck").next());
+        assertEquals("apps-that-matter", Router.decide(TestSupport.request("",
+                "What licence do ATM's products use?"), withCompany, "Still stuck").next());
+        // "atm" in lower case is usually "at the moment".
+        assertEquals(Router.ASK_PRODUCT, Router.decide(TestSupport.request("",
+                "it doesn't work atm"), withCompany, "Still stuck").next());
+        // A product question that names the company is the product's.
+        assertEquals("langbraid", Router.decide(TestSupport.request("",
+                "Does Apps That Matter's LangBraid support Mistral?"), withCompany, "Still stuck").next());
+    }
+
+    @Test
+    void withoutTheCompanyBotItsQuestionsAskForTheProduct() {
+        Router.Decision decision = decide(TestSupport.request("", "How do I contact Apps That Matter?"));
+        assertEquals("", decision.product());
+        assertEquals(Router.ASK_PRODUCT, decision.next());
+    }
+
+    @Test
     void countsStillStuckReplies() {
         assertEquals(0, decide(TestSupport.request("langbraid", "help")).escalation());
         assertEquals(1, decide(TestSupport.request("langbraid", "help", "Still stuck")).escalation());

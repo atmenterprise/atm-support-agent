@@ -8,7 +8,8 @@ import uk.appsthatmatter.atm.agents.contract.AssistRequest;
 
 /**
  * Chooses the bot in code, with no model call: the draft's product if set; otherwise the one
- * product named in the latest customer message; otherwise none. Works out the escalation level by
+ * product named in the latest customer message; otherwise the company bot, if the message names
+ * Apps That Matter and the bot is on; otherwise none. Works out the escalation level by
  * counting "Still stuck" replies, so the portal needs no new state.
  */
 public final class Router {
@@ -22,6 +23,10 @@ public final class Router {
 
     public static Decision decide(AssistRequest request, Set<String> enabled, String stillStuckLabel) {
         String product = product(request);
+        if (product.equals(Product.COMPANY_ID) && !enabled.contains(product)) {
+            // Without the company bot, the customer is asked for the product, as before it existed.
+            product = "";
+        }
         int escalation = escalation(request, stillStuckLabel);
         String next = product.isEmpty() ? ASK_PRODUCT
                 : enabled.contains(product) ? product
@@ -36,9 +41,15 @@ public final class Router {
         }
         String message = request.lastCustomerMessage();
         List<Product> named = Product.ALL.stream()
+                .filter(product -> !product.isCompany())
                 .filter(product -> product.mentions().matcher(message).find())
                 .toList();
-        return named.size() == 1 ? named.getFirst().id() : "";
+        if (named.size() == 1) {
+            return named.getFirst().id();
+        }
+        // "Does Apps That Matter support Koonj on Windows?" is a Koonj question.
+        return named.isEmpty() && Product.COMPANY.mentions().matcher(message).find()
+                ? Product.COMPANY_ID : "";
     }
 
     static int escalation(AssistRequest request, String stillStuckLabel) {

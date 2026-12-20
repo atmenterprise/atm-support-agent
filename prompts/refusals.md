@@ -6,7 +6,7 @@ Status: draft, to approve before phase 2 (open question 3 in docs/plan-agent-bot
 
 ## out-of-scope
 
-I can only help with Koonj, LangBraid, OpenMarkdown and Storage connectors, using their documentation. I can't search the web or help with other topics. If you need something else from Apps That Matter, you can create a ticket and the team will reply.
+I can only help with Koonj, LangBraid, OpenMarkdown and Storage connectors, and questions about Apps That Matter, using their documentation. I can't search the web or help with other topics. If you need something else from Apps That Matter, you can create a ticket and the team will reply.
 
 ## not-covered
 

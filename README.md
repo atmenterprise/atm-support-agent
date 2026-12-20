@@ -23,11 +23,13 @@ flowchart TD
     n8(["langbraid<br>agent langbraid-support"])
     n9(["openmarkdown<br>agent openmarkdown-support"])
     n10(["storage-connectors<br>agent storage-connectors-support"])
+    n11(["apps-that-matter<br>agent apps-that-matter-support"])
     start --> n1
     n1 -.-> n7
     n1 -.-> n8
     n1 -.-> n9
     n1 -.-> n10
+    n1 -.-> n11
     n1 -.-> n2
     n1 -.-> n3
     n1 -.-> n5
@@ -37,11 +39,13 @@ flowchart TD
     n4 -.-> n8
     n4 -.-> n9
     n4 -.-> n10
+    n4 -.-> n11
     n4 -.-> finish
     n5 -.-> n7
     n5 -.-> n8
     n5 -.-> n9
     n5 -.-> n10
+    n5 -.-> n11
     n5 -.-> n2
     n5 -.-> n3
     n5 -.-> n6
@@ -50,11 +54,12 @@ flowchart TD
     n8 --> n4
     n9 --> n4
     n10 --> n4
+    n11 --> n4
 ```
 <!-- graph:end -->
 
-- **route** picks the bot in code: the draft's product, or the one product named in the latest message. It counts "Still stuck" replies for the escalation level. No model call.
-- **triage** runs only when route can't tell the product. Gemini Flash with minimal thinking and no tools reads the product list and the latest messages and answers with a classification only: a product (its bot answers), unclear (the customer picks the product from buttons, `ask_product`) or out of scope (the fixed refusal, `out_of_scope`). Nothing it writes reaches the customer.
+- **route** picks the bot in code: the draft's product, or the one product named in the latest message, or the company bot when only Apps That Matter is named. It counts "Still stuck" replies for the escalation level. No model call.
+- **triage** runs only when route can't tell the product. Gemini Flash with minimal thinking and no tools reads the product list and the latest messages and answers with a classification only: a product or `apps-that-matter` (its bot answers), unclear (the customer picks the product from buttons, `ask_product`) or out of scope (the fixed refusal, `out_of_scope`). Nothing it writes reaches the customer.
 - **The product bot** (a LangBraid agent on Gemini) searches only its own product's knowledge and `_shared`, and for Koonj and Storage connectors the other one's with `search_related_docs`. It may load skills, and returns a typed answer with the sections it relied on.
 - **check** applies the output guardrails: every source was read this turn, every link and version number comes from what was read or what the customer gave, nothing looks like a secret, and the portal's own rules. A failing answer goes back to the bot at most twice, then the customer gets the fixed "not covered" reply. When the customer hadn't chosen a product, the answer sets it in the draft.
 - **not_ready** answers for a product whose bot isn't turned on in `BOTS`.
@@ -269,7 +274,16 @@ See `.env.example`. Model ids are configuration, never code: check Google's mode
 | Koonj | `prompts/koonj.md` | `checksum-mismatch`, `copy-or-purge` | Storage connectors | `evals/koonj.jsonl` |
 | Storage connectors | `prompts/storage-connectors.md` | `credentials-and-permissions` | Koonj | `evals/storage-connectors.jsonl` |
 | OpenMarkdown | `prompts/openmarkdown.md` | `connect-an-agent` | — | `evals/openmarkdown.jsonl` |
+| Apps That Matter (the company) | `prompts/apps-that-matter.md` | only `_shared` | — | `evals/apps-that-matter.jsonl` |
 
 Every bot also gets the `_shared` skills: `collect-diagnostics`, `read-a-stack-trace`, `write-ticket-draft`.
+
+### The company bot
+
+`apps-that-matter` answers questions about Apps That Matter itself: who it is, its products as a whole and how they relate, licences, releases, contact, bug and security reports, support levels, and the website's privacy notice. It searches and reads only `knowledge/_shared`, with the same tools, limits and answer check as the product bots. Turn it on with `BOTS=…,apps-that-matter`.
+
+- **How a turn reaches it:** the latest message names "Apps That Matter" (any case) or "ATM" (in capitals) and no product; or triage answers `PRODUCT` with `apps-that-matter`. A product question that names the company goes to the product's bot.
+- **It isn't a portal product,** so it never sets the draft's product. When a question turns out to be about using a product, it offers that product as a quick reply that sets the draft's product, and the product's bot answers the next turn.
+- **When it's off,** its questions are handled as before: the customer is asked for the product.
 
 Each product's documentation, with `_shared`, is under the 30,000-token limit for `INLINE_DOCS` (Koonj, the largest, is about 17,000). Whether to inline is decided per product with `mvn -Plive test -Dtest='LiveEvalTest#searchOrInline' -Dcompare=<product>`, which writes `target/compare-<product>.md`.

@@ -69,6 +69,9 @@ public final class Triage {
                         .append(" — ").append(TurnPrompt.defuse(info.description())).append('\n');
             }
         }
+        out.append("- ").append(Product.COMPANY_ID).append(": Apps That Matter itself — the company,"
+                + " its products as a whole, licences, releases, contacting it, support levels,"
+                + " security reports, its website and privacy\n");
         out.append("</products>\n\n<conversation>\n");
         List<AssistRequest.ChatMessage> messages = request.messages();
         for (AssistRequest.ChatMessage message

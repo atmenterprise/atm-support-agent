@@ -35,6 +35,34 @@ class TriageTest {
     }
 
     @Test
+    void aQuestionAboutTheCompanyGoesToTheCompanyBotAndLeavesTheDraftsProduct() {
+        ScriptedModel triage = ScriptedModel.of(triage("PRODUCT", "apps-that-matter"));
+        ScriptedModel bot = ScriptedModel.of(
+                call("c1", "search_docs", "{\"query\":\"report bugs\"}"),
+                answer("ANSWER", "Report LangBraid bugs at https://github.com/example/langbraid/issues.",
+                        List.of("_shared/help#where-to-report-bugs")));
+        Assembly assembly = Assembly.create(TestSupport.resource("kb"), TestSupport.resource("skills-ok"),
+                Path.of("prompts"), List.of("langbraid", "apps-that-matter"), TestSupport.models(bot, triage));
+
+        var result = assembly.service().answer(TestSupport.request("", "Where do I report bugs?"));
+
+        assertEquals(Outcome.ANSWERED, result.outcome(), result.response().reply());
+        assertEquals("apps-that-matter", result.product());
+        assertEquals(Optional.empty(), result.response().draft().product(),
+                "the company isn't a product in the portal");
+        String input = triage.requests().getFirst().messages().toString();
+        assertTrue(input.contains("- apps-that-matter: Apps That Matter itself"), input);
+    }
+
+    @Test
+    void withoutTheCompanyBotTriagesCompanyChoiceAsksForTheProduct() {
+        ScriptedModel triage = ScriptedModel.of(triage("PRODUCT", "apps-that-matter"));
+        var result = assembly(ScriptedModel.of(), triage).service()
+                .answer(TestSupport.request("", "Where do I report bugs?"));
+        assertEquals(Outcome.ASK_PRODUCT, result.outcome());
+    }
+
+    @Test
     void aChosenProductIsAnsweredByItsBotAndSetInTheDraft() {
         ScriptedModel triage = ScriptedModel.of(triage("PRODUCT", "langbraid"));
         ScriptedModel bot = ScriptedModel.of(

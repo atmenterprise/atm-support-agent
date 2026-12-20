@@ -7,7 +7,8 @@ import uk.appsthatmatter.langbraid.core.schema.Description;
  * the model writes here reaches the customer.
  */
 public record TriageAnswer(
-        @Description("PRODUCT: the latest message is about exactly one of the listed products."
+        @Description("PRODUCT: the latest message is about exactly one of the listed products, or"
+                + " about Apps That Matter itself (" + Product.COMPANY_ID + ")."
                 + " UNCLEAR: it could be about a product, but you can't tell which one, or it's"
                 + " about more than one. OUT_OF_SCOPE: it isn't about any of the products or"
                 + " their support.")
