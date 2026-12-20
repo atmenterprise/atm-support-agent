@@ -13,9 +13,9 @@
 
 do $$ begin
   if exists (select from pg_roles where rolname = 'agents_service') then
-    alter role agents_service login password '<agent password>';
+    alter role agents_service login password 'agent_password';
   else
-    create role agents_service login password '<agent password>';
+    create role agents_service login password 'agent_password';
   end if;
 end $$;
 
