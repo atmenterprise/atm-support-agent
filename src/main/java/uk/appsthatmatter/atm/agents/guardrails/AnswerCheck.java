@@ -68,6 +68,15 @@ public final class AnswerCheck {
     }
 
     public Verdict check(BotAnswer answer, AssistRequest request, Product product, SourceLedger ledger) {
+        return check(answer, request, product, ledger, 0);
+    }
+
+    /**
+     * @param escalation at level 2 the draft must have a summary and description, and the answer
+     *     offers "Create the ticket" instead of "Still stuck"
+     */
+    public Verdict check(BotAnswer answer, AssistRequest request, Product product, SourceLedger ledger,
+            int escalation) {
         List<String> problems = new ArrayList<>();
         DraftPatch patch = answer.draft().orElse(DraftPatch.EMPTY);
         secrets(answer.reply(), patch, problems);
@@ -117,12 +126,27 @@ public final class AnswerCheck {
                         + " read this turn. Don't state versions you haven't read.");
             }
         }
+        boolean handOver = escalation >= 2;
+        if (handOver) {
+            Set<String> locked = Set.copyOf(request.lockedFields());
+            if (!locked.contains("summary")
+                    && patch.summary().orElse(request.draft().summary()).isBlank()) {
+                problems.add("The customer is still stuck, so the ticket draft needs a summary.");
+            }
+            if (!locked.contains("description")
+                    && patch.description().orElse(request.draft().description()).isBlank()) {
+                problems.add("The customer is still stuck, so the ticket draft needs a description of"
+                        + " what happens, what they expected and what was tried.");
+            }
+        }
         if (!problems.isEmpty()) {
             return new Verdict.Rejected(problems);
         }
 
         List<QuickReply> quickReplies = new ArrayList<>(answer.quickReplies());
-        if (answer.kind() == BotAnswer.Kind.ANSWER) {
+        if (handOver) {
+            quickReplies = withHandOver(quickReplies);
+        } else if (answer.kind() == BotAnswer.Kind.ANSWER) {
             quickReplies = withFollowUps(quickReplies);
         }
         return new Verdict.Accepted(new AssistAnswer(
@@ -138,6 +162,21 @@ public final class AnswerCheck {
         String name = product == null ? "" : product.name();
         return new AssistAnswer(refusals.text(key, name), patch, List.of(),
                 List.of(QuickReply.action(refusals.text(Refusals.CREATE_TICKET), QuickReply.CREATE)));
+    }
+
+    /** At level 2: "Create the ticket" first, then "That fixed it"; no more "Still stuck". */
+    private List<QuickReply> withHandOver(List<QuickReply> replies) {
+        String stillStuck = refusals.text(Refusals.STILL_STUCK);
+        List<QuickReply> own = new ArrayList<>(replies.stream()
+                .filter(reply -> reply.action().isEmpty())
+                .filter(reply -> !reply.label().equalsIgnoreCase(stillStuck))
+                .toList());
+        while (own.size() > 4) {
+            own.removeLast();
+        }
+        own.addFirst(QuickReply.action(refusals.text(Refusals.CREATE_TICKET), QuickReply.CREATE));
+        own.add(QuickReply.action(refusals.text(Refusals.FIXED_IT), QuickReply.RESOLVE));
+        return own;
     }
 
     /** Adds "That fixed it" and "Still stuck" after an answer, keeping at most 6 buttons. */
@@ -223,6 +262,7 @@ public final class AnswerCheck {
         versions.add(request.draft().version());
         versions.addAll(versions(read.toString()));
         versions.addAll(versions(customer.toString()));
+        ledger.attachmentTexts().forEach(text -> versions.addAll(versions(text)));
         return new Grounding(links, versions);
     }
 

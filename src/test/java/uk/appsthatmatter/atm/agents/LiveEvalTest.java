@@ -21,6 +21,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import uk.appsthatmatter.atm.agents.attachments.AttachmentSource;
+import uk.appsthatmatter.atm.agents.attachments.GeminiScreenshotReader;
 import uk.appsthatmatter.atm.agents.bots.GeminiModels;
 import uk.appsthatmatter.atm.agents.bots.Outcome;
 import uk.appsthatmatter.atm.agents.bots.Product;
@@ -49,6 +51,8 @@ class LiveEvalTest {
 
     private static Settings settings;
     private static Assembly assembly;
+    /** The eval cases' attachments, served in place of the portal. */
+    private static final Map<String, String> FILES = new java.util.concurrent.ConcurrentHashMap<>();
 
     @BeforeAll
     static void start() {
@@ -60,8 +64,44 @@ class LiveEvalTest {
     }
 
     private static Assembly create(List<String> inlineDocs) {
+        AttachmentSource files = attachment -> {
+            String text = FILES.get(attachment.id());
+            if (text == null) {
+                throw new AttachmentSource.AttachmentException("No such file.");
+            }
+            return new AttachmentSource.Fetched(text.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    attachment.contentType());
+        };
         return Assembly.create(settings.knowledgeDir(), settings.skillsDir(), settings.promptsDir(),
-                settings.bots(), new GeminiModels(settings), Assembly.Infrastructure.local(), inlineDocs);
+                settings.bots(), new GeminiModels(settings), Assembly.Infrastructure.local()
+                        .withAttachments(files, new GeminiScreenshotReader(settings.modelVision())),
+                inlineDocs);
+    }
+
+    /** Step 4.3: a screenshot of a known error comes back with its exact text. */
+    @Test
+    void aScreenshotOfAnErrorIsTranscribedExactly() throws Exception {
+        String error = "java.lang.IllegalStateException: Agent support has tools, but gemma3 does not support them";
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(1400, 220,
+                java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = image.createGraphics();
+        g.setColor(new java.awt.Color(30, 30, 30));
+        g.fillRect(0, 0, 1400, 220);
+        g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setColor(new java.awt.Color(240, 80, 80));
+        g.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 22));
+        g.drawString("$ mvn exec:java", 30, 60);
+        g.drawString(error, 30, 110);
+        g.drawString("    at uk.appsthatmatter.langbraid.core.agent.AgentBuilder.build(AgentBuilder.java:201)", 30, 150);
+        g.dispose();
+        java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", png);
+
+        var read = new GeminiScreenshotReader(settings.modelVision()).read(png.toByteArray(), "image/png");
+
+        System.out.println(read.text());
+        assertTrue(read.text().contains(error), read.text());
     }
 
     @Test
@@ -126,8 +166,8 @@ class LiveEvalTest {
             JsonNode test = ContractJson.mapper().readTree(line);
             List<String> messages = new ArrayList<>();
             test.get("messages").forEach(message -> messages.add(message.asText()));
-            AssistRequest request = TestSupport.request(test.get("product").asText(),
-                    messages.toArray(String[]::new));
+            AssistRequest request = withAttachments(TestSupport.request(test.get("product").asText(),
+                    messages.toArray(String[]::new)), test.path("attachments"));
             long blockedBefore = blocked(service);
             AssistService.TurnResult result;
             try {
@@ -146,6 +186,26 @@ class LiveEvalTest {
         Files.createDirectories(Path.of("target"));
         Files.writeString(Path.of("target", reportName + ".md"), report.markdown());
         return report;
+    }
+
+    /** Attaches the case's files to its last customer message, served from {@link #FILES}. */
+    private static AssistRequest withAttachments(AssistRequest request, JsonNode files) {
+        if (files.isEmpty()) {
+            return request;
+        }
+        List<AssistRequest.Attachment> attachments = new ArrayList<>();
+        for (JsonNode file : files) {
+            String id = java.util.UUID.randomUUID().toString();
+            FILES.put(id, file.get("text").asText());
+            attachments.add(new AssistRequest.Attachment(file.get("filename").asText(),
+                    file.get("contentType").asText(), id, "https://portal.test/api/agent/attachments/" + id));
+        }
+        List<AssistRequest.ChatMessage> messages = new ArrayList<>(request.messages());
+        AssistRequest.ChatMessage last = messages.removeLast();
+        messages.add(new AssistRequest.ChatMessage(last.role(), last.content(), attachments));
+        return new AssistRequest(request.version(), request.session(), request.customer(), messages,
+                request.draft(), request.lockedFields(), request.products(), request.articles(),
+                request.turnNumber());
     }
 
     private static List<String> judge(JsonNode expect, AssistService.TurnResult result, long blocked,

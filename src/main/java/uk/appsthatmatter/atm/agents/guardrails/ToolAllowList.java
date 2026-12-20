@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import uk.appsthatmatter.atm.agents.attachments.AttachmentTools;
 import uk.appsthatmatter.atm.agents.bots.Product;
 import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents.Reason;
 import uk.appsthatmatter.atm.agents.knowledge.KnowledgeTools;
@@ -27,25 +28,29 @@ import uk.appsthatmatter.langbraid.core.tool.ToolSpec;
  */
 public final class ToolAllowList {
 
-    /** Tools every product bot gets. {@code read_attachment} joins in phase 4. */
+    /** Tools every product bot gets. */
     static final List<String> BASE = List.of(
             KnowledgeTools.SEARCH_DOCS,
             KnowledgeTools.READ_SECTION,
             SkillTools.LOAD_SKILL,
-            SkillTools.READ_SKILL_FILE);
+            SkillTools.READ_SKILL_FILE,
+            AttachmentTools.READ_ATTACHMENT);
 
     /** The most calls of each kind in one turn, across every bot visit. */
-    static final Map<String, Integer> CAPS = Map.of("search", 8, "read", 6, "skill", 3);
+    static final Map<String, Integer> CAPS = Map.of("search", 8, "read", 6, "skill", 3,
+            "attachment", 3);
 
     static final String LIMIT_REACHED = "Limit reached for this kind of tool in this turn."
             + " Answer from what you have already read, or offer to create a ticket.";
 
     private final KnowledgeTools knowledge;
     private final SkillTools skills;
+    private final AttachmentTools attachments;
 
-    public ToolAllowList(KnowledgeTools knowledge, SkillTools skills) {
+    public ToolAllowList(KnowledgeTools knowledge, SkillTools skills, AttachmentTools attachments) {
         this.knowledge = knowledge;
         this.skills = skills;
+        this.attachments = attachments;
     }
 
     /** The tool names a product's bot gets, in a fixed order. */
@@ -67,6 +72,7 @@ public final class ToolAllowList {
                 case KnowledgeTools.READ_SECTION -> knowledge.readSection(turn);
                 case SkillTools.LOAD_SKILL -> skills.loadSkill(turn);
                 case SkillTools.READ_SKILL_FILE -> skills.readSkillFile(turn);
+                case AttachmentTools.READ_ATTACHMENT -> attachments.readAttachment(turn);
                 default -> throw new IllegalStateException("No tool " + name);
             });
         }
@@ -127,6 +133,7 @@ public final class ToolAllowList {
         return switch (tool) {
             case KnowledgeTools.SEARCH_DOCS, KnowledgeTools.SEARCH_RELATED_DOCS -> "search";
             case SkillTools.LOAD_SKILL -> "skill";
+            case AttachmentTools.READ_ATTACHMENT -> "attachment";
             default -> "read";
         };
     }

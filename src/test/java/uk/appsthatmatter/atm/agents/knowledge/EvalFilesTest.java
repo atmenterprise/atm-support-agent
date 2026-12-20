@@ -57,6 +57,13 @@ class EvalFilesTest {
                 if (!test.path("messages").isArray() || test.path("messages").isEmpty()) {
                     problems.add(id + ": no messages");
                 }
+                for (JsonNode attachment : test.path("attachments")) {
+                    if (attachment.path("filename").asText().isBlank()
+                            || attachment.path("contentType").asText().isBlank()
+                            || !attachment.has("text")) {
+                        problems.add(id + ": an attachment needs filename, contentType and text");
+                    }
+                }
                 JsonNode expect = test.path("expect");
                 expect.path("outcome").forEach(outcome -> {
                     if (!outcomes.contains(outcome.asText())) {

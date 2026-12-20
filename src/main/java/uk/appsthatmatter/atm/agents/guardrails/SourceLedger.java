@@ -14,6 +14,7 @@ public final class SourceLedger {
 
     private final Set<String> sections = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<String> skills = Collections.synchronizedSet(new LinkedHashSet<>());
+    private final java.util.Map<String, String> attachments = new java.util.concurrent.ConcurrentHashMap<>();
 
     public void section(String id) {
         sections.add(id);
@@ -21,6 +22,18 @@ public final class SourceLedger {
 
     public void skill(String name) {
         skills.add(name);
+    }
+
+    /**
+     * The text read_attachment returned. Not a source to cite, but versions in it are the
+     * customer's own and may be repeated back.
+     */
+    public void attachment(String id, String text) {
+        attachments.put(id, text);
+    }
+
+    public java.util.Collection<String> attachmentTexts() {
+        return java.util.List.copyOf(attachments.values());
     }
 
     /** Whether {@code source}, a section id or {@code skill:<name>}, was returned this turn. */

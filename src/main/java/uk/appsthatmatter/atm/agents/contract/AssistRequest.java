@@ -75,10 +75,26 @@ public record AssistRequest(
         }
     }
 
-    public record Attachment(String filename, String contentType) {
+    /**
+     * A file the customer attached.
+     *
+     * @param id the portal's attachment id, or "" from portals before contract 1.1
+     * @param url a signed portal URL for the file, valid for 5 minutes, or ""
+     */
+    public record Attachment(String filename, String contentType, String id, String url) {
         public Attachment {
             filename = text(filename);
             contentType = text(contentType);
+            id = text(id);
+            url = text(url);
+        }
+
+        public Attachment(String filename, String contentType) {
+            this(filename, contentType, "", "");
+        }
+
+        public boolean readable() {
+            return !id.isEmpty() && !url.isEmpty();
         }
     }
 

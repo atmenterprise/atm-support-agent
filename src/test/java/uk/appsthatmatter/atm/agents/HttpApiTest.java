@@ -71,6 +71,32 @@ class HttpApiTest {
     }
 
     @Test
+    void staffCanOpenATurnsRunByItsId() throws Exception {
+        start(ScriptedModel.of(TestSupport.answer("QUESTION", "Which version are you on?", List.of())));
+        String runId = ContractJson.read(post("Bearer " + TOKEN,
+                TestSupport.read("fixtures/request-langbraid.json")).body(), AssistResponse.class).runId();
+
+        HttpResponse<String> run = get("Bearer " + TOKEN, "/v1/runs?id=" + runId);
+
+        assertEquals(200, run.statusCode(), run.body());
+        var json = ContractJson.mapper().readTree(run.body());
+        assertEquals(runId, json.get("runId").asText());
+        assertEquals("atm-assist", json.at("/record/run/graph/name").asText(), run.body());
+        assertTrue(json.get("mermaid").asText().startsWith("flowchart"));
+        assertEquals(401, get(null, "/v1/runs?id=" + runId).statusCode());
+        assertEquals(404, get("Bearer " + TOKEN, "/v1/runs?id=assist/unknown/1").statusCode());
+        assertEquals(404, get("Bearer " + TOKEN, "/v1/runs?id=../etc").statusCode());
+    }
+
+    private HttpResponse<String> get(String authorization, String path) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + path));
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
     void reportsHealth() throws Exception {
         start(ScriptedModel.of());
         HttpResponse<String> response = HttpClient.newHttpClient().send(

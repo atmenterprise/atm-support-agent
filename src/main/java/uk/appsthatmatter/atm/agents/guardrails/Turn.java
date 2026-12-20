@@ -1,6 +1,9 @@
 package uk.appsthatmatter.atm.agents.guardrails;
 
+import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
+import uk.appsthatmatter.atm.agents.contract.AssistRequest;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import uk.appsthatmatter.atm.agents.bots.Product;
@@ -15,10 +18,27 @@ public final class Turn {
     private final SourceLedger ledger = new SourceLedger();
     private final GuardrailEvents events;
     private final Map<String, AtomicInteger> calls = new ConcurrentHashMap<>();
+    private final List<AssistRequest.Attachment> attachments;
+    private final Map<String, String> attachmentTexts = new ConcurrentHashMap<>();
 
     public Turn(Product product, GuardrailEvents events) {
+        this(product, events, List.of());
+    }
+
+    /** @param attachments every file attached in the conversation, which read_attachment may read */
+    public Turn(Product product, GuardrailEvents events, List<AssistRequest.Attachment> attachments) {
         this.product = product;
         this.events = events;
+        this.attachments = List.copyOf(attachments);
+    }
+
+    public List<AssistRequest.Attachment> attachments() {
+        return attachments;
+    }
+
+    /** An attachment's tool result, made once per turn: a repeated read costs nothing. */
+    public String attachmentText(String id, Supplier<String> read) {
+        return attachmentTexts.computeIfAbsent(id, ignored -> read.get());
     }
 
     public Product product() {

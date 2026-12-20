@@ -30,13 +30,31 @@ public final class HttpApi {
             config.http.maxRequestSize = 2_000_000L;
         })
                 .get("/health", ctx -> ctx.json(Map.of("status", "ok")))
-                .post("/v1/assist", ctx -> assist(ctx, service, expected));
+                .post("/v1/assist", ctx -> assist(ctx, service, expected))
+                .get("/v1/runs", ctx -> run(ctx, service, expected));
+    }
+
+    /** {@code GET /v1/runs?id=assist/<session>/<turn>}: a turn's run, for staff through the portal. */
+    private static void run(Context ctx, AssistService service, byte[] expected) {
+        if (!authorised(ctx, expected)) {
+            error(ctx, 401, "unauthorized");
+            return;
+        }
+        service.run(ctx.queryParam("id")).ifPresentOrElse(
+                view -> ctx.contentType("application/json").result("{\"runId\":"
+                        + ContractJson.write(view.runId()) + ",\"mermaid\":"
+                        + ContractJson.write(view.mermaid()) + ",\"record\":" + view.record() + "}"),
+                () -> error(ctx, 404, "not_found"));
+    }
+
+    private static boolean authorised(Context ctx, byte[] expected) {
+        String header = ctx.header("Authorization");
+        byte[] given = header == null ? new byte[0] : header.getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(given, expected);
     }
 
     private static void assist(Context ctx, AssistService service, byte[] expected) {
-        String header = ctx.header("Authorization");
-        byte[] given = header == null ? new byte[0] : header.getBytes(StandardCharsets.UTF_8);
-        if (!MessageDigest.isEqual(given, expected)) {
+        if (!authorised(ctx, expected)) {
             error(ctx, 401, "unauthorized");
             return;
         }

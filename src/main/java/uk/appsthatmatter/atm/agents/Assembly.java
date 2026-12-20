@@ -4,6 +4,9 @@ import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import uk.appsthatmatter.atm.agents.attachments.AttachmentSource;
+import uk.appsthatmatter.atm.agents.attachments.AttachmentTools;
+import uk.appsthatmatter.atm.agents.attachments.ScreenshotReader;
 import uk.appsthatmatter.atm.agents.bots.BotFactory;
 import uk.appsthatmatter.atm.agents.bots.BotPrompts;
 import uk.appsthatmatter.atm.agents.bots.Models;
@@ -42,11 +45,23 @@ public record Assembly(
      *
      * @param retention deletes old runs, when they are kept in PostgreSQL
      */
-    public record Infrastructure(RunStore store, Telemetry telemetry, Optional<RunRetention> retention) {
+    public record Infrastructure(RunStore store, Telemetry telemetry, Optional<RunRetention> retention,
+            AttachmentSource attachments, ScreenshotReader screenshots) {
 
-        /** One in-memory store (the latest 1,000 runs) and no telemetry: local runs and tests. */
+        public Infrastructure(RunStore store, Telemetry telemetry, Optional<RunRetention> retention) {
+            this(store, telemetry, retention, AttachmentSource.none(), ScreenshotReader.none());
+        }
+
+        /**
+         * One in-memory store (the latest 1,000 runs), no telemetry and no attachments: local runs
+         * and tests.
+         */
         public static Infrastructure local() {
             return new Infrastructure(new InMemoryRunStore(), Telemetry.none(), Optional.empty());
+        }
+
+        public Infrastructure withAttachments(AttachmentSource source, ScreenshotReader reader) {
+            return new Infrastructure(store, telemetry, retention, source, reader);
         }
     }
 
@@ -69,7 +84,8 @@ public record Assembly(
         Telemetry telemetry = infrastructure.telemetry();
         GuardrailEvents events = new GuardrailEvents(telemetry::guardrail);
         ToolAllowList allowList = new ToolAllowList(
-                new KnowledgeTools(knowledge, new Bm25Search(knowledge)), new SkillTools(skills));
+                new KnowledgeTools(knowledge, new Bm25Search(knowledge)), new SkillTools(skills),
+                new AttachmentTools(infrastructure.attachments(), infrastructure.screenshots()));
         BotFactory bots = new BotFactory(models, BotPrompts.load(promptsDir, enabled), skills, allowList,
                 InlineDocs.of(knowledge, new LinkedHashSet<>(inlineDocs)));
         bots.checkModels();

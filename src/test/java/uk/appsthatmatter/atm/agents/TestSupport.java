@@ -66,6 +66,11 @@ public final class TestSupport {
 
     /** Scripted bot and triage models; with a null triage model, the customer is asked instead. */
     public static Models models(ScriptedModel model, ScriptedModel triage) {
+        return models(model, model, triage);
+    }
+
+    /** A model for escalation level 0, another for levels 1 and 2, and triage (or null). */
+    public static Models models(ScriptedModel model, ScriptedModel escalated, ScriptedModel triage) {
         return new Models() {
             @Override
             public java.util.Optional<ChatModel> triage() {
@@ -74,12 +79,19 @@ public final class TestSupport {
 
             @Override
             public ChatModel bot(int escalation) {
-                return model;
+                return escalation == 0 ? model : escalated;
             }
 
             @Override
             public List<ChatModel> all() {
-                return triage == null ? List.of(model) : List.of(model, triage);
+                List<ChatModel> all = new java.util.ArrayList<>(List.of(model));
+                if (escalated != model) {
+                    all.add(escalated);
+                }
+                if (triage != null) {
+                    all.add(triage);
+                }
+                return all;
             }
 
             @Override

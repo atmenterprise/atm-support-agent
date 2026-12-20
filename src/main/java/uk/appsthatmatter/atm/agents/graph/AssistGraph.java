@@ -105,8 +105,12 @@ public final class AssistGraph {
                     .edge(OUT_OF_SCOPE, Graph.END);
         });
         for (String id : enabled) {
-            graph.agent(id, bots.bot(Product.get(id), escalation, turns.get(id)),
-                    TurnPrompt::render, AssistTurn::answered);
+            Product product = Product.get(id);
+            Turn turn = turns.get(id);
+            graph.agent(id, bots.bot(product, escalation, turn),
+                    state -> TurnPrompt.render(state)
+                            + bots.escalationNote(product, state.escalation(), turn),
+                    AssistTurn::answered);
             graph.edge(id, "check");
         }
         List<String> checkTargets = new ArrayList<>(enabled);
@@ -185,7 +189,8 @@ public final class AssistGraph {
         Product product = Product.get(state.product());
         Turn turn = turns.get(product.id());
         AnswerCheck.Verdict verdict = answerCheck.check(
-                state.answer().orElseThrow(), state.request(), product, turn.ledger());
+                state.answer().orElseThrow(), state.request(), product, turn.ledger(),
+                state.escalation());
         return switch (verdict) {
             case AnswerCheck.Verdict.Accepted accepted ->
                     state.finished(withProduct(accepted.answer(), state), accepted.outcome());

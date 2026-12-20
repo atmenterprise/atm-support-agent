@@ -48,7 +48,7 @@ class AssistGraphTest {
                 result.response().quickReplies().stream().map(QuickReply::label).toList());
 
         ChatRequest first = model.requests().getFirst();
-        assertEquals(List.of("load_skill", "read_section", "read_skill_file", "search_docs"),
+        assertEquals(List.of("load_skill", "read_attachment", "read_section", "read_skill_file", "search_docs"),
                 first.tools().stream().map(ToolSpec::name).sorted().toList(),
                 "the model is offered exactly the allow-list");
         assertTrue(first.instructions().contains("- provider-setup: "), "the skill catalogue");

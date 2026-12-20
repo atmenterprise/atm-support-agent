@@ -18,7 +18,7 @@ public final class TurnPrompt {
     static final int MAX_MESSAGES = 30;
     private static final Pattern DELIMITER = Pattern.compile(
             "(?i)<(/?)(turn_context|products|documentation|conversation|customer_message|assistant_message"
-                    + "|previous_answer_rejected|customer_attachment)");
+                    + "|previous_answer_rejected|customer_attachment|escalation|skill)");
 
     private TurnPrompt() {}
 
@@ -64,10 +64,11 @@ public final class TurnPrompt {
             out.append('<').append(tag).append(">\n").append(defuse(message.content()));
             if (!message.attachments().isEmpty()) {
                 out.append("\n(Attached: ");
-                out.append(String.join(", ", message.attachments().stream()
-                        .map(file -> defuse(file.filename()) + " " + file.contentType())
+                out.append(String.join("; ", message.attachments().stream()
+                        .map(file -> defuse(file.filename()) + ", " + file.contentType()
+                                + (file.readable() ? ", id " + file.id() : ", can't be read"))
                         .toList()));
-                out.append(". You can't open attachments yet; ask the customer to paste the text.)");
+                out.append(". Read them with read_attachment when they may help.)");
             }
             out.append("\n</").append(tag).append(">\n");
         }

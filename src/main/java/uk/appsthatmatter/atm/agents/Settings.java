@@ -23,7 +23,9 @@ public record Settings(
         Optional<String> databaseUrl,
         String runTable,
         Duration retention,
-        List<String> inlineDocs) {
+        List<String> inlineDocs,
+        Optional<String> portalOrigin,
+        String modelVision) {
 
     /** The run store's table: in its own schema, which the service's role owns. */
     public static final String DEFAULT_RUN_TABLE = "agents.langbraid_journal";
@@ -50,7 +52,10 @@ public record Settings(
                 Optional.ofNullable(env.get("DATABASE_URL")).map(String::trim).filter(url -> !url.isEmpty()),
                 env.getOrDefault("RUN_STORE_TABLE", DEFAULT_RUN_TABLE).trim(),
                 Duration.ofDays(Integer.parseInt(env.getOrDefault("RUN_RETENTION_DAYS", "30"))),
-                inlineDocs);
+                inlineDocs,
+                Optional.ofNullable(env.get("PORTAL_ORIGIN")).map(String::trim).filter(url -> !url.isEmpty()),
+                env.getOrDefault("MODEL_VISION", "").isBlank() ? required(env, "MODEL_FLASH")
+                        : env.get("MODEL_VISION").trim());
     }
 
     /** A comma-separated list of product ids; fails on an unknown one. */

@@ -59,6 +59,30 @@ flowchart TD
 - **check** applies the output guardrails: every source was read this turn, every link and version number comes from what was read or what the customer gave, nothing looks like a secret, and the portal's own rules. A failing answer goes back to the bot at most twice, then the customer gets the fixed "not covered" reply. When the customer hadn't chosen a product, the answer sets it in the draft.
 - **not_ready** answers for a product whose bot isn't turned on in `BOTS`.
 
+### Attachments
+
+The portal sends each attachment's `id` and a signed URL valid for 5 minutes. `read_attachment(id)` fetches it from `PORTAL_ORIGIN` and nowhere else (another host, credentials in the URL or a redirect are refused), at most 3 times a turn:
+
+- text, logs, JSON and YAML come back as they are, cut at 20 KB with a note;
+- screenshots (PNG, JPEG, GIF, WebP) are transcribed by one direct Gemini call with `MODEL_VISION`, which only copies the text and describes the screen;
+- other files (PDF, ZIP) aren't read: the bot asks the customer to paste the part that matters.
+
+Every result is wrapped in `<customer_attachment>` delimiters the file can't close, and marked as data. Versions in an attachment may be repeated back; links in it may not.
+
+### Escalation
+
+`route` counts the customer's "Still stuck" replies:
+
+| Level | Model | Limits | What changes |
+| --- | --- | --- | --- |
+| 0 | Flash, low thinking | 6 calls, 0.10 USD | An answer offers "That fixed it" and "Still stuck" |
+| 1 | Pro, high thinking | 10 calls, 0.50 USD | `collect-diagnostics` is loaded into the prompt: search again, read attachments, ask for what's missing |
+| 2 | Pro, high thinking | 10 calls, 0.50 USD | `write-ticket-draft` is loaded. The check sends the answer back until the draft has a summary and description, and replaces "Still stuck" with "Create the ticket" |
+
+### Opening a turn's run
+
+Every response carries its `runId` (`assist/<session>/<turn>`), which the portal writes into the ticket's internal note. `GET /v1/runs?id=<runId>` with the agent's bearer token returns the LangBraid run record (every model and tool call, the sections and skills read, cost) and a Mermaid drawing of the path the turn took. Staff open it through the portal's staff-only link in the note.
+
 ## Guardrails
 
 | Layer | Where |
@@ -140,6 +164,7 @@ The design is phase 2 of `docs/plan-agent-bot-phases.md` in `atm-support`. Do th
    | `GEMINI_API_KEY` | a key on a paid tier |
    | `MODEL_FLASH`, `MODEL_FLASH_BACKUP`, `MODEL_PRO` | as in `.env.example` |
    | `DATABASE_URL` | the `agents_service` connection string (pooled host, `sslmode=require`) |
+   | `PORTAL_ORIGIN` | the portal's origin, such as `https://support.example.com`, so attachments can be read |
    | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` | your OTLP backend, optional |
 
    Check: `curl https://<agent>.vercel.app/health` answers `{"status":"ok"}`, and a POST without the token gets 401.
@@ -154,6 +179,7 @@ Idle instances stop after 5 minutes and start again in about 2 seconds (measured
 | Data | Where | Kept |
 | --- | --- | --- |
 | The conversation (no email address), draft and the bot's answer | Gemini, for the answer | Per Google's paid-tier terms |
+| Attachments the bot reads: text up to 20 KB, and screenshots for transcription | Gemini | Per Google's paid-tier terms |
 | The same, as run journals | Neon, schema `agents` | 30 days |
 | Traces and metrics: timings, token counts, cost, product, outcome, guardrail reason | Your OTLP backend, if set | Per the backend |
 | Logs: run id, product, outcome, tokens, cost | Vercel logs | Per Vercel |

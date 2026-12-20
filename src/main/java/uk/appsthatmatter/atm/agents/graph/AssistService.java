@@ -3,6 +3,7 @@ package uk.appsthatmatter.atm.agents.graph;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -78,7 +79,12 @@ public final class AssistService {
         long started = System.nanoTime();
         Router.Decision decision = Router.decide(request, enabled, refusals.text(Refusals.STILL_STUCK));
         Map<String, Turn> turns = new LinkedHashMap<>();
-        enabled.forEach(id -> turns.put(id, new Turn(Product.get(id), events)));
+        List<AssistRequest.Attachment> attachments = request.messages().stream()
+                .filter(AssistRequest.ChatMessage::fromCustomer)
+                .flatMap(message -> message.attachments().stream())
+                .filter(attachment -> !attachment.id().isEmpty())
+                .toList();
+        enabled.forEach(id -> turns.put(id, new Turn(Product.get(id), events, attachments)));
         Graph<AssistTurn> graph = graphs.build(turns, decision.escalation());
         // The product may change in the graph, when triage chooses one.
         Turn turn = turns.get(decision.product());
@@ -126,6 +132,33 @@ public final class AssistService {
             case RunResult.Cancelled<AssistTurn> cancelled ->
                     throw new IllegalStateException("Run " + id + " was cancelled");
         };
+    }
+
+    /**
+     * A turn's run, for staff: its LangBraid run record (with the bots' runs, the sections and
+     * skills they read and every model and tool call) and the graph drawn with the path it took.
+     *
+     * @param record the run record as JSON
+     */
+    public record RunView(String runId, String record, String mermaid) {}
+
+    /** Only ids this service makes are looked up: {@code assist/<session>/<turn>[-<suffix>]}. */
+    static final java.util.regex.Pattern RUN_ID =
+            java.util.regex.Pattern.compile("^assist/[A-Za-z0-9-]{1,64}/\\d{1,6}(-[a-z0-9]{1,8})?$");
+
+    public Optional<RunView> run(String id) {
+        if (id == null || !RUN_ID.matcher(id).matches()) {
+            return Optional.empty();
+        }
+        Map<String, Turn> turns = new LinkedHashMap<>();
+        enabled.forEach(product -> turns.put(product, new Turn(Product.get(product), events)));
+        Graph<AssistTurn> graph = graphs.build(turns, 0);
+        try {
+            var record = graph.runRecord(new RunId(id));
+            return Optional.of(new RunView(id, record.toJson(), graph.toMermaid(record)));
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     private static Set<String> sections(Map<String, Turn> turns, String product) {

@@ -43,6 +43,40 @@ public final class BotFactory {
         }
     }
 
+    /** The skill each escalation level follows: 1 after one "Still stuck", 2 after two. */
+    public static final java.util.Map<Integer, String> ESCALATION_SKILLS =
+            java.util.Map.of(1, "collect-diagnostics", 2, "write-ticket-draft");
+
+    /**
+     * What a bot is told at an escalation level, with the level's skill in full: loaded for it,
+     * so it doesn't depend on the bot choosing to load it. The skill counts as read. "" at level 0.
+     */
+    public String escalationNote(Product product, int escalation, Turn turn) {
+        if (escalation <= 0) {
+            return "";
+        }
+        String name = ESCALATION_SKILLS.get(Math.min(2, escalation));
+        StringBuilder out = new StringBuilder("\n\n<escalation level=\"").append(escalation).append("\">\n");
+        if (escalation == 1) {
+            out.append("The customer said they're still stuck after your earlier answer. Don't repeat it."
+                    + " Search again with other words, read whole sections, read their attachments,"
+                    + " and ask for the one or two details that would settle it.");
+        } else {
+            out.append("The customer is still stuck after two attempts, so the team will take over."
+                    + " Complete the ticket draft now: a summary, and a description with what"
+                    + " happens, what they expected, what they and you already tried, versions and"
+                    + " environment. Then offer to create the ticket with a quick reply whose action"
+                    + " is `create`. You may still add a last suggestion if you found one.");
+        }
+        skills.find(name, product.ownFolders()).ifPresent(skill -> {
+            turn.ledger().skill(skill.name());
+            out.append("\nFollow this skill, already loaded for you (cite it as skill:")
+                    .append(skill.name()).append("):\n<skill name=\"").append(skill.name())
+                    .append("\">\n").append(skill.body().strip()).append("\n</skill>");
+        });
+        return out.append("\n</escalation>").toString();
+    }
+
     /** A bot for one turn. Its tools record what they return in the turn's ledger. */
     public Agent<BotAnswer> bot(Product product, int escalation, Turn turn) {
         boolean escalated = escalation > 0;

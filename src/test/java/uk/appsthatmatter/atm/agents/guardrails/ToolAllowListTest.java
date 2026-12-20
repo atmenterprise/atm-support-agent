@@ -28,14 +28,18 @@ class ToolAllowListTest {
     private final KnowledgeBase knowledge = KnowledgeBase.load(TestSupport.resource("kb"), Product.folders());
     private final ToolAllowList allowList = new ToolAllowList(
             new KnowledgeTools(knowledge, new Bm25Search(knowledge)),
-            new SkillTools(SkillCatalog.load(TestSupport.resource("skills-ok"), Product.folders())));
+            new SkillTools(SkillCatalog.load(TestSupport.resource("skills-ok"), Product.folders())),
+            new uk.appsthatmatter.atm.agents.attachments.AttachmentTools(
+                    uk.appsthatmatter.atm.agents.attachments.AttachmentSource.none(),
+                    uk.appsthatmatter.atm.agents.attachments.ScreenshotReader.none()));
 
-    /** The table in docs/plan-agent-bot.md, Guardrails §2 (read_attachment joins in phase 4). */
+    /** The table in docs/plan-agent-bot.md, Guardrails §2. */
     @Test
     void eachBotGetsExactlyItsTools() {
-        List<String> base = List.of("search_docs", "read_section", "load_skill", "read_skill_file");
+        List<String> base = List.of("search_docs", "read_section", "load_skill", "read_skill_file",
+                "read_attachment");
         List<String> withRelated = List.of("search_docs", "read_section", "search_related_docs",
-                "load_skill", "read_skill_file");
+                "load_skill", "read_skill_file", "read_attachment");
         assertEquals(withRelated, names("koonj"));
         assertEquals(withRelated, names("storage-connectors"));
         assertEquals(base, names("langbraid"));
