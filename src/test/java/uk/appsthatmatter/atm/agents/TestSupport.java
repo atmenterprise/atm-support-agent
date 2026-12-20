@@ -61,7 +61,17 @@ public final class TestSupport {
 
     /** A scripted model, priced so that cost limits apply. */
     public static Models models(ScriptedModel model) {
+        return models(model, null);
+    }
+
+    /** Scripted bot and triage models; with a null triage model, the customer is asked instead. */
+    public static Models models(ScriptedModel model, ScriptedModel triage) {
         return new Models() {
+            @Override
+            public java.util.Optional<ChatModel> triage() {
+                return java.util.Optional.ofNullable(triage);
+            }
+
             @Override
             public ChatModel bot(int escalation) {
                 return model;
@@ -69,15 +79,17 @@ public final class TestSupport {
 
             @Override
             public List<ChatModel> all() {
-                return List.of(model);
+                return triage == null ? List.of(model) : List.of(model, triage);
             }
 
             @Override
             public Prices prices() {
-                return Prices.builder("USD")
-                        .price(model.info().provider(), model.info().model(),
-                                Price.perMillionTokens("1", "1"))
-                        .build();
+                Prices.Builder prices = Prices.builder("USD");
+                for (ChatModel each : all()) {
+                    prices.price(each.info().provider(), each.info().model(),
+                            Price.perMillionTokens("1", "1"));
+                }
+                return prices.build();
             }
         };
     }

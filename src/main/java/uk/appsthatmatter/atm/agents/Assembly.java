@@ -8,6 +8,7 @@ import uk.appsthatmatter.atm.agents.bots.BotFactory;
 import uk.appsthatmatter.atm.agents.bots.BotPrompts;
 import uk.appsthatmatter.atm.agents.bots.Models;
 import uk.appsthatmatter.atm.agents.bots.Product;
+import uk.appsthatmatter.atm.agents.bots.Triage;
 import uk.appsthatmatter.atm.agents.graph.AssistGraph;
 import uk.appsthatmatter.atm.agents.graph.AssistService;
 import uk.appsthatmatter.atm.agents.guardrails.AnswerCheck;
@@ -15,6 +16,7 @@ import uk.appsthatmatter.atm.agents.guardrails.GuardrailEvents;
 import uk.appsthatmatter.atm.agents.guardrails.Refusals;
 import uk.appsthatmatter.atm.agents.guardrails.ToolAllowList;
 import uk.appsthatmatter.atm.agents.knowledge.Bm25Search;
+import uk.appsthatmatter.atm.agents.knowledge.InlineDocs;
 import uk.appsthatmatter.atm.agents.knowledge.KnowledgeBase;
 import uk.appsthatmatter.atm.agents.knowledge.KnowledgeTools;
 import uk.appsthatmatter.atm.agents.skills.SkillCatalog;
@@ -55,6 +57,12 @@ public record Assembly(
 
     public static Assembly create(Path knowledgeDir, Path skillsDir, Path promptsDir,
             List<String> enabled, Models models, Infrastructure infrastructure) {
+        return create(knowledgeDir, skillsDir, promptsDir, enabled, models, infrastructure, List.of());
+    }
+
+    /** @param inlineDocs products whose documentation goes in the bot's instructions (INLINE_DOCS) */
+    public static Assembly create(Path knowledgeDir, Path skillsDir, Path promptsDir,
+            List<String> enabled, Models models, Infrastructure infrastructure, List<String> inlineDocs) {
         KnowledgeBase knowledge = KnowledgeBase.load(knowledgeDir, Product.folders());
         SkillCatalog skills = SkillCatalog.load(skillsDir, Product.folders());
         Refusals refusals = Refusals.load(promptsDir.resolve("refusals.md"));
@@ -62,11 +70,14 @@ public record Assembly(
         GuardrailEvents events = new GuardrailEvents(telemetry::guardrail);
         ToolAllowList allowList = new ToolAllowList(
                 new KnowledgeTools(knowledge, new Bm25Search(knowledge)), new SkillTools(skills));
-        BotFactory bots = new BotFactory(models, BotPrompts.load(promptsDir, enabled), skills, allowList);
+        BotFactory bots = new BotFactory(models, BotPrompts.load(promptsDir, enabled), skills, allowList,
+                InlineDocs.of(knowledge, new LinkedHashSet<>(inlineDocs)));
         bots.checkModels();
         AnswerCheck check = new AnswerCheck(knowledge, skills, refusals);
+        Optional<Triage> triage = models.triage().map(model ->
+                new Triage(model, promptsDir.resolve("triage.md"), models, events));
         AssistGraph graph = new AssistGraph(bots, check, refusals, events, enabled,
-                infrastructure.store(), telemetry.observer());
+                infrastructure.store(), telemetry.observer(), triage);
         AssistService service = new AssistService(graph, check, refusals, events,
                 new LinkedHashSet<>(enabled), telemetry, infrastructure.retention());
         return new Assembly(knowledge, skills, refusals, events, allowList, bots, graph, service);

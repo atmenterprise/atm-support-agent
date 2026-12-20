@@ -31,6 +31,7 @@ public final class GeminiModels implements Models {
 
     private final ChatModel normal;
     private final ChatModel escalated;
+    private final ChatModel triage;
     private final List<ChatModel> all;
     private final Prices prices;
 
@@ -42,6 +43,9 @@ public final class GeminiModels implements Models {
         GeminiModel flashHigh = model(built, settings.modelFlash(), ThinkingLevel.HIGH, "high");
         this.normal = FallbackModel.of(flash, flashBackup);
         this.escalated = FallbackModel.of(pro, flashHigh);
+        this.triage = FallbackModel.of(
+                model(built, settings.modelFlash(), ThinkingLevel.MINIMAL, "minimal"),
+                model(built, settings.modelFlashBackup(), ThinkingLevel.MINIMAL, "minimal"));
         this.all = List.copyOf(new ArrayList<>(built.values()));
         this.prices = loadPrices(settings.pricesFile(), all);
     }
@@ -49,6 +53,11 @@ public final class GeminiModels implements Models {
     @Override
     public ChatModel bot(int escalation) {
         return escalation == 0 ? normal : escalated;
+    }
+
+    @Override
+    public java.util.Optional<ChatModel> triage() {
+        return java.util.Optional.of(triage);
     }
 
     @Override

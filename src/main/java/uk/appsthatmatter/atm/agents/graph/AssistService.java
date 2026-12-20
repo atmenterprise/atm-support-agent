@@ -80,6 +80,7 @@ public final class AssistService {
         Map<String, Turn> turns = new LinkedHashMap<>();
         enabled.forEach(id -> turns.put(id, new Turn(Product.get(id), events)));
         Graph<AssistTurn> graph = graphs.build(turns, decision.escalation());
+        // The product may change in the graph, when triage chooses one.
         Turn turn = turns.get(decision.product());
 
         RunId runId = runId(request);
@@ -114,8 +115,7 @@ public final class AssistService {
                 finished(id, state.product(), state.escalation(), outcome, done.usage(), cost, took);
                 yield new TurnResult(AssistResponse.of(state.result().orElseThrow(), id.value()),
                         outcome, state.product(), state,
-                        turn == null ? Set.of() : turn.ledger().sections(),
-                        turn == null ? Set.of() : turn.ledger().skills(),
+                        sections(turns, state.product()), skills(turns, state.product()),
                         done.usage(), cost, took);
             }
             case RunResult.LimitReached<AssistTurn> stopped ->
@@ -126,6 +126,16 @@ public final class AssistService {
             case RunResult.Cancelled<AssistTurn> cancelled ->
                     throw new IllegalStateException("Run " + id + " was cancelled");
         };
+    }
+
+    private static Set<String> sections(Map<String, Turn> turns, String product) {
+        Turn turn = turns.get(product);
+        return turn == null ? Set.of() : turn.ledger().sections();
+    }
+
+    private static Set<String> skills(Map<String, Turn> turns, String product) {
+        Turn turn = turns.get(product);
+        return turn == null ? Set.of() : turn.ledger().skills();
     }
 
     private static RunResult<AssistTurn> run(Graph<AssistTurn> graph, AssistRequest request, RunId runId) {
