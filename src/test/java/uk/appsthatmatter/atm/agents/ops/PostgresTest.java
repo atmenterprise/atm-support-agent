@@ -177,9 +177,24 @@ class PostgresTest {
                 sql.append(line).append('\n');
             }
         }
-        return java.util.Arrays.stream(sql.toString().split(";"))
-                .map(String::strip)
-                .filter(statement -> !statement.isEmpty())
-                .toList();
+        // Split on semicolons, except inside $$-quoted bodies such as the do block.
+        List<String> statements = new java.util.ArrayList<>();
+        StringBuilder statement = new StringBuilder();
+        boolean quoted = false;
+        String text = sql.toString();
+        for (int i = 0; i < text.length(); i++) {
+            if (text.startsWith("$$", i)) {
+                quoted = !quoted;
+                statement.append("$$");
+                i++;
+            } else if (text.charAt(i) == ';' && !quoted) {
+                statements.add(statement.toString().strip());
+                statement.setLength(0);
+            } else {
+                statement.append(text.charAt(i));
+            }
+        }
+        statements.add(statement.toString().strip());
+        return statements.stream().filter(s -> !s.isEmpty()).toList();
     }
 }

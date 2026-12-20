@@ -11,14 +11,14 @@
 
 \set ON_ERROR_STOP on
 
--- do $$ begin
---  if exists (select from pg_roles where rolname = 'agents_service') then
---    alter role agents_service login password 'agent_password';
---  else
---    create role agents_service login password 'agent_password';
---  end if;
---end $$;
-create role agents_service login password 'agent_password';
+-- Repeatable: the role is made if it's missing, and its password is set every time. psql doesn't
+-- expand :'agents_password' inside $$ quotes, so the password is set outside the block.
+do $$ begin
+  if not exists (select from pg_roles where rolname = 'agents_service') then
+    create role agents_service login;
+  end if;
+end $$;
+alter role agents_service login password :'agents_password';
 
 grant agents_service to current_user with set true, inherit false;
 create schema if not exists agents authorization agents_service;
@@ -27,6 +27,8 @@ revoke agents_service from current_user;
 alter role agents_service set search_path = agents;
 revoke create on schema public from agents_service;
 
+-- Check: all three must be false. A role it belongs to, such as neon_superuser or
+-- pg_read_all_data, would let it read every table.
 select has_schema_privilege('agents_service', 'public', 'create') as can_create_in_public,
        exists (select 1 from information_schema.role_table_grants
                where grantee = 'agents_service' and table_schema = 'public') as has_public_grants,
