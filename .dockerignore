@@ -1,0 +1,10 @@
+target/
+.git/
+.github/
+.idea/
+.env
+.env.*
+!.env.example
+evals/
+*.log
+langbraid/

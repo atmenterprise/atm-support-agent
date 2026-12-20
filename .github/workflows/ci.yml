@@ -26,6 +26,8 @@ jobs:
           path: langbraid
       - name: Install LangBraid 0.1.1 locally
         working-directory: langbraid
-        run: mvn -B -ntp -q install -DskipTests -pl langbraid-bom,langbraid-core,langbraid-test,langbraid-gemini -am
-      # Unit, guardrail, graph and knowledge-file tests. Live Gemini tests are excluded.
+        run: mvn -B -ntp -q install -DskipTests -pl langbraid-bom,langbraid-core,langbraid-test,langbraid-gemini,langbraid-postgres,langbraid-otel,langbraid-otel-setup -am
+      # Unit, guardrail, graph, knowledge-file and PostgreSQL (Testcontainers) tests. Live Gemini tests are excluded.
       - run: mvn -B -ntp verify
+      - name: Build the image
+        run: docker build -t atm-support-agent .

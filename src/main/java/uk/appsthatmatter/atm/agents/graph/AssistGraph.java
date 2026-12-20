@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import uk.appsthatmatter.atm.agents.bots.BotFactory;
 import uk.appsthatmatter.atm.agents.bots.Outcome;
 import uk.appsthatmatter.atm.agents.bots.Product;
@@ -17,6 +18,8 @@ import uk.appsthatmatter.atm.agents.guardrails.Refusals;
 import uk.appsthatmatter.atm.agents.guardrails.Turn;
 import uk.appsthatmatter.langbraid.core.agent.Graph;
 import uk.appsthatmatter.langbraid.core.agent.GraphBuilder;
+import uk.appsthatmatter.langbraid.core.journal.RunStore;
+import uk.appsthatmatter.langbraid.core.observe.RunObserver;
 import uk.appsthatmatter.langbraid.core.run.Limits;
 import uk.appsthatmatter.langbraid.core.tool.ToolEffect;
 
@@ -29,7 +32,8 @@ import uk.appsthatmatter.langbraid.core.tool.ToolEffect;
  *                                        └── at most 2 ───┘
  * </pre>
  *
- * Built for each turn, because each bot's tools are bound to the turn's ledger.
+ * Built for each turn, because each bot's tools are bound to the turn's ledger. Every turn's
+ * runs go to the same store.
  */
 public final class AssistGraph {
 
@@ -41,14 +45,23 @@ public final class AssistGraph {
     private final Refusals refusals;
     private final GuardrailEvents events;
     private final List<String> enabled;
+    private final RunStore store;
+    private final Optional<RunObserver> observer;
 
+    /**
+     * @param store where every graph and bot run is journalled: PostgreSQL in production
+     * @param observer reports runs to telemetry, if it's on
+     */
     public AssistGraph(BotFactory bots, AnswerCheck answerCheck, Refusals refusals,
-            GuardrailEvents events, List<String> enabled) {
+            GuardrailEvents events, List<String> enabled, RunStore store,
+            Optional<RunObserver> observer) {
         this.bots = bots;
         this.answerCheck = answerCheck;
         this.refusals = refusals;
         this.events = events;
         this.enabled = List.copyOf(enabled);
+        this.store = store;
+        this.observer = observer;
     }
 
     /**
@@ -61,6 +74,7 @@ public final class AssistGraph {
         targets.add(Router.NOT_READY);
 
         GraphBuilder<AssistTurn> graph = Graph.builder(NAME, AssistTurn.class)
+                .store(store)
                 .step("route", ToolEffect.READ_ONLY, this::route)
                 .step(Router.ASK_PRODUCT, ToolEffect.READ_ONLY, this::askProduct)
                 .step(Router.NOT_READY, ToolEffect.READ_ONLY, this::notReady)
@@ -76,6 +90,7 @@ public final class AssistGraph {
         }
         List<String> checkTargets = new ArrayList<>(enabled);
         checkTargets.add(Graph.END);
+        observer.ifPresent(graph::observer);
         return graph
                 .route("check", state -> state.result().isPresent() ? Graph.END : state.product(),
                         checkTargets.toArray(String[]::new))
